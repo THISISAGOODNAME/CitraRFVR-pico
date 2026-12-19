@@ -162,9 +162,10 @@ XrVector2f GetDensityScaleForSize(const int32_t texWidth, const int32_t texHeigh
 
 UILayer::UILayer(const jclass classObject, const XrVector3f&& position,
                  const XrQuaternionf&& orientation, JNIEnv* env, jobject activityObject,
-                 const XrSession& session)
+                 const XrSession& session, SurfaceLayout layout)
     : mWorldFromPanel(XrPosef{orientation, position})
     , mSession(session)
+    , mSurfaceLayout(layout)
     , mEnv(env) {
     const int32_t initializationStatus = Init(classObject, activityObject, position, session);
     if (initializationStatus < 0) {
@@ -183,11 +184,12 @@ void UILayer::Frame(const XrSpace&                   space,
     XrCompositionLayerQuad layer = {};
 
     layer.type       = XR_TYPE_COMPOSITION_LAYER_QUAD;
-    layer.next       = &kVerticalFlipLayout;
     layer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
     layer.layerFlags |= XR_COMPOSITION_LAYER_CORRECT_CHROMATIC_ABERRATION_BIT;
-    layer.layerFlags |= XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT;
-    // NOTE: may not want unpremultiplied alpha
+    if (mSurfaceLayout == SurfaceLayout::Legacy) {
+        layer.next = &kVerticalFlipLayout;
+        layer.layerFlags |= XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT;
+    }
 
     layer.space = space;
 

@@ -18,6 +18,10 @@ game from the browser. Confirm any Full Space or boundary prompt in the headset.
 On PICO controllers, hold the right stick click and move the left stick for
 D-pad input (the original Quest shortcut uses a thumbrest sensor).
 
+The game ribbon is drawn directly to its OpenXR surface on PICO. Its Android
+Presentation still owns the button input, settings list and popup windows.
+The keyboard and error overlays still use the standard display path.
+
 The initial port uses an opaque VR background and does not request Meta
 performance counters or install upstream Quest updates. The PICO 4 port by
 [Gilleece](https://github.com/Gilleece/CitraVR-Pico) is the reference for

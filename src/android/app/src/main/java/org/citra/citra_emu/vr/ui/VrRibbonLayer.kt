@@ -3,7 +3,7 @@ package org.citra.citra_emu.vr.ui
 import android.os.Handler
 import android.widget.RadioButton
 import android.widget.RadioGroup
-import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.Window
 import android.widget.Button
@@ -17,7 +17,8 @@ import org.citra.citra_emu.vr.VrActivity
 import org.citra.citra_emu.vr.utils.VrMessageQueue
 import org.citra.citra_emu.utils.Log
 
-class VrRibbonLayer(activity: VrActivity) : VrUILayer(activity, R.layout.vr_ribbon) {
+class VrRibbonLayer(activity: VrActivity) :
+    VrUILayer(activity, R.layout.vr_ribbon, usePicoSurface = true) {
 
   enum class MenuType(val resId: Int, buttonId: Int) {
     MAIN(R.id.main_panel, R.id.button_menu_main),
@@ -37,6 +38,14 @@ class VrRibbonLayer(activity: VrActivity) : VrUILayer(activity, R.layout.vr_ribb
       initializeStatsPanel()
     }
 
+    override fun onSurfaceDestroyed() {
+      endLogPerfStats()
+      settingsMenu?.onHide()
+      settingsMenu = null
+      menuTypeCurrent = MenuType.MAIN
+      isMenuBackgroundSelected = false
+    }
+
   // The settings adapter opens dialogs in their own windows on the panel's
   // virtual display; injected touches must be routed to the dialog while one
   // is open, or it could neither be used nor dismissed.
@@ -51,7 +60,7 @@ class VrRibbonLayer(activity: VrActivity) : VrUILayer(activity, R.layout.vr_ribb
 
     // Used in positional menu to know when background is selected, but not the buttons,
     // in which case, move the panel.
-    private var isMenuBackgroundSelected = false
+    @Volatile private var isMenuBackgroundSelected = false
 
   fun switchMenus(menuTypeNew: MenuType) {
     if (menuTypeNew == menuTypeCurrent)
@@ -142,10 +151,10 @@ class VrRibbonLayer(activity: VrActivity) : VrUILayer(activity, R.layout.vr_ribb
       window?.findViewById<View>(R.id.frame)?.setOnTouchListener { _, motionEvent ->
         /// set isMenuBackgroundSelected based on the motionEvent
         when (motionEvent.action) {
-          KeyEvent.ACTION_DOWN -> {
+          MotionEvent.ACTION_DOWN -> {
             isMenuBackgroundSelected = true
           }
-          KeyEvent.ACTION_UP -> {
+          MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
             isMenuBackgroundSelected = false
           }
         }
@@ -156,12 +165,12 @@ class VrRibbonLayer(activity: VrActivity) : VrUILayer(activity, R.layout.vr_ribb
   private fun initializeMainPanel() {
     window?.findViewById<Button>(R.id.buttonSelect)?.setOnTouchListener { _, motionEvent ->
       val action: Int = when (motionEvent.action) {
-        KeyEvent.ACTION_DOWN -> {
+        MotionEvent.ACTION_DOWN -> {
           // Normal key events.
           NativeLibrary.ButtonState.PRESSED
         }
 
-        KeyEvent.ACTION_UP -> NativeLibrary.ButtonState.RELEASED
+        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> NativeLibrary.ButtonState.RELEASED
           else -> return@setOnTouchListener false
       }
       NativeLibrary.onGamePadEvent(
@@ -173,12 +182,12 @@ class VrRibbonLayer(activity: VrActivity) : VrUILayer(activity, R.layout.vr_ribb
     }
     window?.findViewById<Button>(R.id.buttonStart)?.setOnTouchListener { _, motionEvent ->
       val action: Int = when (motionEvent.action) {
-        KeyEvent.ACTION_DOWN -> {
+        MotionEvent.ACTION_DOWN -> {
           // Normal key events.
           NativeLibrary.ButtonState.PRESSED
         }
 
-        KeyEvent.ACTION_UP -> NativeLibrary.ButtonState.RELEASED
+        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> NativeLibrary.ButtonState.RELEASED
           else -> return@setOnTouchListener false
       }
       NativeLibrary.onGamePadEvent(
@@ -189,7 +198,7 @@ class VrRibbonLayer(activity: VrActivity) : VrUILayer(activity, R.layout.vr_ribb
         false
     }
     window?.findViewById<Button>(R.id.buttonExit)?.setOnTouchListener { _, motionEvent ->
-      if (motionEvent.action == KeyEvent.ACTION_UP) {
+      if (motionEvent.action == MotionEvent.ACTION_UP) {
         activity.quitToMenu()
       }
         false

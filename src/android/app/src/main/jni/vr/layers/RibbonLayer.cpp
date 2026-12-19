@@ -7,6 +7,12 @@
 namespace {
 constexpr float kInitialLowerPanelPitchInRadians = -MATH_FLOAT_PI / 4.0f; // -45 degrees in radians
 
+#ifdef CITRAVR_PICO
+constexpr auto kRibbonSurfaceLayout = UILayer::SurfaceLayout::UprightPremultiplied;
+#else
+constexpr auto kRibbonSurfaceLayout = UILayer::SurfaceLayout::Legacy;
+#endif
+
 constexpr float kThumbstickSpeed      = 0.010f;
 float           gPitchAdjustInRadians = kInitialLowerPanelPitchInRadians;
 
@@ -43,7 +49,7 @@ XrQuaternionf CalculatePanelRotation(const XrVector3f& windowPosition,
 RibbonLayer::RibbonLayer(const XrPosef& pose, JNIEnv* jni, jobject activityObject,
                          const XrSession& session)
     : UILayer(VR::JniGlobalRef::gVrRibbonLayerClass, std::move(pose.position),
-              std::move(pose.orientation), jni, activityObject, session)
+              std::move(pose.orientation), jni, activityObject, session, kRibbonSurfaceLayout)
     , mInitialPose(pose) {
     mIsMenuBackgroundSelectedMethodId =
         jni->GetMethodID(GetVrUILayerClass(), "isMenuBackgroundSelected", "()Z");

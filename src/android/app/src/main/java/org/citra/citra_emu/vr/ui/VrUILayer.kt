@@ -17,6 +17,9 @@ import android.view.Surface
 import android.view.View
 import android.view.Window
 import android.view.WindowManager
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import org.citra.citra_emu.BuildConfig
 import org.citra.citra_emu.utils.Log
 import org.citra.citra_emu.vr.VrActivity
 import java.io.File
@@ -34,14 +37,21 @@ import kotlin.math.roundToInt
 abstract class VrUILayer(
     val activity: VrActivity,
     private val layoutId: Int,
-    densityDpi: Int = DEFAULT_DENSITY.toInt()
+    densityDpi: Int = DEFAULT_DENSITY.toInt(),
+    private val usePicoSurface: Boolean = false
 ) {
     private val requestedDensity: Float = densityDpi.toFloat()
     private var virtualDisplay: VirtualDisplay? = null
     private var presentation: Presentation? = null
+    private var picoSurface: PicoUiSurface? = null
+    private val lifecycleObserver = object : DefaultLifecycleObserver {
+        override fun onDestroy(owner: LifecycleOwner) {
+            releaseSurface()
+        }
+    }
 
     val window: Window?
-        get() = presentation!!.window
+        get() = presentation?.window
 
     /// Called from JNI ////
     fun getBoundsForView(handle: Long): Int {
@@ -77,12 +87,18 @@ abstract class VrUILayer(
             3 -> MotionEvent.ACTION_CANCEL
             else -> MotionEvent.ACTION_HOVER_ENTER
         }
-        activity.runOnUiThread { dispatchTouchEvent(x, y, action) }
+        activity.runOnUiThread {
+            dispatchTouchEvent(x, y, action)
+            picoSurface?.requestDraw()
+        }
         return 0
     }
 
     fun sendScrollToUI(x: Float, y: Float, scrollX: Float, scrollY: Float): Int {
-        activity.runOnUiThread { dispatchScrollEvent(x, y, scrollX, scrollY) }
+        activity.runOnUiThread {
+            dispatchScrollEvent(x, y, scrollX, scrollY)
+            picoSurface?.requestDraw()
+        }
         return 0
     }
 
@@ -95,6 +111,7 @@ abstract class VrUILayer(
     }
 
     protected open fun onSurfaceCreated() {}
+    protected open fun onSurfaceDestroyed() {}
 
     /**
      * The window that should receive injected touch events. Defaults to the
@@ -195,13 +212,26 @@ abstract class VrUILayer(
         surface: Surface, widthDp: Int,
         heightDp: Int
     ) {
+        if (activity.isFinishing || activity.isDestroyed) return
+        releaseSurface()
+        activity.lifecycle.addObserver(lifecycleObserver)
+        if (BuildConfig.PICO_BUILD && usePicoSurface) {
+            picoSurface = PicoUiSurface(surface, widthDp, heightDp, { window }, ::getTouchTargetWindow)
+        }
+
         // Create a virtual display based on the exact dimensions needed for the view
         val displayManager = activity.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
-        virtualDisplay = displayManager.createVirtualDisplay(
-            "CitraVR", widthDp, heightDp, requestedDensity.toInt(), surface,
+        val display = displayManager.createVirtualDisplay(
+            "CitraVR", widthDp, heightDp, requestedDensity.toInt(), picoSurface?.displaySurface ?: surface,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION
         )
-        presentation = Presentation(activity.applicationContext, virtualDisplay!!.display).apply {
+        if (display == null) {
+            Log.error("VrUILayer: could not create virtual display for $layoutId")
+            releaseSurface()
+            return
+        }
+        virtualDisplay = display
+        presentation = Presentation(activity.applicationContext, display.display).apply {
             window?.setType(WindowManager.LayoutParams.TYPE_PRIVATE_PRESENTATION)
             setContentView(layoutId)
             // Sets the background to transparent. Remove to set background to white
@@ -210,6 +240,18 @@ abstract class VrUILayer(
             show()
         }
         onSurfaceCreated()
+        picoSurface?.requestDraw()
+    }
+
+    private fun releaseSurface() {
+        if (presentation != null) onSurfaceDestroyed()
+        presentation?.dismiss()
+        presentation = null
+        virtualDisplay?.release()
+        virtualDisplay = null
+        picoSurface?.close()
+        picoSurface = null
+        activity.lifecycle.removeObserver(lifecycleObserver)
     }
 
     /*** Debug/Testing  */

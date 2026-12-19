@@ -64,6 +64,8 @@ License     :   Licensed under GPLv3 or any later version.
 class UILayer {
 
 public:
+    enum class SurfaceLayout { Legacy, UprightPremultiplied };
+
     /** Constructor.
      * @param classObject: the class object of the Java class representing the UI layer.
      *        This class should subclass org.citra.citra_emu.ui.VrUILayer.
@@ -78,7 +80,7 @@ public:
      */
     UILayer(const jclass classObject, const XrVector3f&& position,
             const XrQuaternionf&& orientation, JNIEnv* jni, jobject activityObject,
-            const XrSession& session);
+            const XrSession& session, SurfaceLayout layout = SurfaceLayout::Legacy);
     ~UILayer();
 
     /** Called once-per-frame. Populates the given layer list with a single layer
@@ -152,6 +154,7 @@ private:
     int CreateSwapchain();
 
     const XrSession mSession;
+    const SurfaceLayout mSurfaceLayout;
     Swapchain       mSwapchain;
 
     //============================
