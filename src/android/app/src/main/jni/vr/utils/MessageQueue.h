@@ -39,6 +39,7 @@ struct Message {
         CHANGE_LOWER_MENU           = 3, // payload indicates menu ID
         CHANGE_LOCK_HORIZONTAL_AXIS = 4, // payload 0 = unlock, 1 = lock
         RESET_PANEL_POSITIONS       = 5, // payload ignored
+        TOGGLE_PASSTHROUGH          = 6, // payload 0 = void, 1 = passthrough
     };
 
     Message() {}

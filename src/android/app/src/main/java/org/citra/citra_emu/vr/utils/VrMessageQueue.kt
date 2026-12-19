@@ -8,7 +8,8 @@ object VrMessageQueue {
                 EXIT_NEEDED(2),
                 CHANGE_LOWER_MENU(3),
                 CHANGE_LOCK_HORIZONTAL_AXIS(4),
-                RESET_PANEL_POSITIONS(5)
+                RESET_PANEL_POSITIONS(5),
+                TOGGLE_PASSTHROUGH(6)
             }
         @JvmStatic
         fun post(messageType: MessageType, payload: Long) {

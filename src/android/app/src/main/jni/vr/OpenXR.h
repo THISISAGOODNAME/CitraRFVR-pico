@@ -54,6 +54,7 @@ public:
     XrSpace mLocalSpace    = XR_NULL_HANDLE;
     XrSpace mStageSpace    = XR_NULL_HANDLE;
     size_t  mMaxLayerCount = 0;
+    bool    mSupportsAlphaBlend = false;
 
     // EGL context
     std::unique_ptr<EglContext> mEglContext;

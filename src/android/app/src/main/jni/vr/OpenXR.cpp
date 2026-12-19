@@ -151,7 +151,8 @@ int XrCheckRequiredExtensions(std::vector<const char*>& extensions) {
         }
 #ifdef CITRAVR_PICO
         for (const char* name : {"XR_BD_controller_interaction",
-                                 "XR_BD_ultra_controller_interaction"}) {
+                                 "XR_BD_ultra_controller_interaction",
+                                 XR_FB_PASSTHROUGH_EXTENSION_NAME}) {
             if (offered(name)) {
                 extensions.push_back(name);
             }
@@ -404,6 +405,25 @@ int32_t OpenXr::XrViewConfigInit() {
         ALOGE("No supported viewport found");
         return -1;
     }
+
+    // Query supported environment blend modes (for standard OpenXR passthrough via ALPHA_BLEND).
+    uint32_t blendModeCount = 0;
+    OXR(xrEnumerateEnvironmentBlendModes(mInstance, mSystemId, VIEW_CONFIG_TYPE, 0,
+                                         &blendModeCount, nullptr));
+    if (blendModeCount > 0) {
+        std::vector<XrEnvironmentBlendMode> blendModes(blendModeCount);
+        OXR(xrEnumerateEnvironmentBlendModes(mInstance, mSystemId, VIEW_CONFIG_TYPE,
+                                             blendModeCount, &blendModeCount, blendModes.data()));
+        for (const XrEnvironmentBlendMode mode : blendModes) {
+            ALOGI("Supported environment blend mode: {}", static_cast<int>(mode));
+            if (mode == XR_ENVIRONMENT_BLEND_MODE_ALPHA_BLEND) {
+                mSupportsAlphaBlend = true;
+            }
+        }
+    }
+    ALOGI("OpenXR Passthrough support: alpha_blend={}, fb_passthrough={}",
+          mSupportsAlphaBlend ? "true" : "false",
+          HasExtension(XR_FB_PASSTHROUGH_EXTENSION_NAME) ? "true" : "false");
 
     // Get the viewport configuration info for the chosen viewport configuration
     // type.

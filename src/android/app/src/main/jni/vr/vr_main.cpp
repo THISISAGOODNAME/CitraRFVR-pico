@@ -383,10 +383,12 @@ private:
                    static_cast<int32_t>(VRSettings::VREnvironmentType::VOID) ||
                VRSettings::values.vr_environment ==
                    static_cast<int32_t>(VRSettings::VREnvironmentType::PASSTHROUGH));
-        // If user set "Void" in settings, don't render passthrough
+        // Initialize Passthrough when enabled in settings.
+        // Prefer XR_FB_passthrough (officially supported on PICO OpenXR 3.0.0);
+        // otherwise fall back to XR_ENVIRONMENT_BLEND_MODE_ALPHA_BLEND in Frame().
         if (OpenXr::HasExtension(XR_FB_PASSTHROUGH_EXTENSION_NAME) &&
             VRSettings::values.vr_environment !=
-            static_cast<int32_t>(VRSettings::VREnvironmentType::VOID)) {
+                static_cast<int32_t>(VRSettings::VREnvironmentType::VOID)) {
             mPassthroughLayer = std::make_unique<PassthroughLayer>(gOpenXr->mSession);
         }
 
@@ -549,12 +551,24 @@ private:
         //  Set the compositor layers for this frame.
         //////////////////////////////////////////////////
 
+        const bool passthroughEnabled =
+            VRSettings::values.vr_environment !=
+            static_cast<int32_t>(VRSettings::VREnvironmentType::VOID);
+
+        if (OpenXr::HasExtension(XR_FB_PASSTHROUGH_EXTENSION_NAME)) {
+            if (passthroughEnabled && mPassthroughLayer == nullptr) {
+                mPassthroughLayer = std::make_unique<PassthroughLayer>(gOpenXr->mSession);
+            } else if (!passthroughEnabled && mPassthroughLayer != nullptr) {
+                mPassthroughLayer.reset();
+            }
+        }
+
         uint32_t                        layerCount = 0;
         std::vector<XrCompositionLayer> layers(gOpenXr->mMaxLayerCount, XrCompositionLayer{});
         {
 
             // First, add the passthrough layer.
-            if (mPassthroughLayer != nullptr) {
+            if (passthroughEnabled && mPassthroughLayer != nullptr) {
 
                 XrCompositionLayerPassthroughFB passthroughLayer = {};
                 mPassthroughLayer->Frame(passthroughLayer);
@@ -598,10 +612,16 @@ private:
         // XrEndFrame()
         ////////////////////////////////
 
+        const XrEnvironmentBlendMode environmentBlendMode =
+            (passthroughEnabled && !OpenXr::HasExtension(XR_FB_PASSTHROUGH_EXTENSION_NAME) &&
+             gOpenXr->mSupportsAlphaBlend)
+                ? XR_ENVIRONMENT_BLEND_MODE_ALPHA_BLEND
+                : XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
+
         const XrFrameEndInfo endFrameInfo = {XR_TYPE_FRAME_END_INFO,
                                              nullptr,
                                              frameState.predictedDisplayTime,
-                                             XR_ENVIRONMENT_BLEND_MODE_OPAQUE,
+                                             environmentBlendMode,
                                              static_cast<uint32_t>(layerHeaders.size()),
                                              layerHeaders.data()};
         OXR(xrEndFrame(gOpenXr->mSession, &endFrameInfo));
@@ -1319,6 +1339,14 @@ private:
                 case Message::Type::RESET_PANEL_POSITIONS: {
                     ALOGD("Received RESET_PANEL_POSITIONS message");
                     newAppState.mNumPanelResets++;
+                    break;
+                }
+                case Message::Type::TOGGLE_PASSTHROUGH: {
+                    const bool enable = (message.mPayload != 0);
+                    ALOGI("Received TOGGLE_PASSTHROUGH message: {}", enable ? "MR" : "Void");
+                    VRSettings::values.vr_environment = static_cast<int32_t>(
+                        enable ? VRSettings::VREnvironmentType::PASSTHROUGH
+                               : VRSettings::VREnvironmentType::VOID);
                     break;
                 }
                 default:

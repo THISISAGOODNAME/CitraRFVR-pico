@@ -132,6 +132,21 @@ class VrRibbonLayer(activity: VrActivity) :
       }
     // Set the first button as checked
     radioGroup?.check(R.id.button_menu_main)
+
+    val passthroughButton = window?.findViewById<Button>(R.id.button_passthrough)
+    var passthroughEnabled = true
+    val updatePassthroughUi = {
+      passthroughButton?.text = if (passthroughEnabled) "MR" else "Void"
+      passthroughButton?.background = activity?.getDrawable(
+        if (passthroughEnabled) R.drawable.vr_ribbon_button_pressed else R.drawable.vr_ribbon_button_default
+      )
+    }
+    passthroughButton?.setOnClickListener {
+      passthroughEnabled = !passthroughEnabled
+      updatePassthroughUi()
+      VrMessageQueue.post(VrMessageQueue.MessageType.TOGGLE_PASSTHROUGH, if (passthroughEnabled) 1 else 0)
+    }
+    updatePassthroughUi()
   }
 
   private fun initializePositionalPanel() {

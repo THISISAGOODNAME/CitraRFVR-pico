@@ -34,7 +34,7 @@
             app:layout_constraintTop_toTopOf="parent">
             <LinearLayout
                 android:layout_width="100dp"
-                android:layout_height="500dp"
+                android:layout_height="600dp"
                 android:orientation="vertical"
                 android:layout_marginEnd="30dp"
                 app:layout_constraintBottom_toBottomOf="@+id/frame"
@@ -55,7 +55,7 @@
                 <RadioGroup
                     android:id="@+id/vertical_tab"
                     android:layout_width="match_parent"
-                    android:layout_height="match_parent"
+                    android:layout_height="wrap_content"
                     android:orientation="vertical">
                     <RadioButton
                         android:id="@+id/button_menu_main"
@@ -100,6 +100,15 @@
                         android:layout_marginBottom="20dp"
                         />
                 </RadioGroup>
+
+                <Button
+                    android:id="@+id/button_passthrough"
+                    style="@style/VrRibbonButtonStyle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="MR"
+                    />
             </LinearLayout>
 
             <androidx.constraintlayout.widget.ConstraintLayout
