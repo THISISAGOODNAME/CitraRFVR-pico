@@ -60,6 +60,11 @@ u16 PipelineInfo::GetFinalColorWriteMask(const Instance& instance) {
 
 Shader::Shader(const Instance& instance) : device{instance.GetDevice()} {}
 
+Shader::Shader(const Instance& instance, std::span<const u32> spirv) : Shader{instance} {
+    module = CompileSPV(spirv, instance.GetDevice());
+    MarkDone();
+}
+
 Shader::Shader(const Instance& instance, vk::ShaderStageFlagBits stage, std::string code)
     : Shader{instance} {
     module = Compile(code, stage, instance.GetDevice());

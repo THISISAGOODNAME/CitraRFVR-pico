@@ -16,6 +16,7 @@
 #include "video_core/shader/generator/glsl_shader_gen.h"
 #include "video_core/shader/generator/shader_gen.h"
 #include "video_core/shader/generator/spv_fs_shader_gen.h"
+#include "video_core/shader/generator/spv_vs_shader_gen.h"
 
 #define MALFORMED_DISK_CACHE                                                                       \
     do {                                                                                           \
@@ -103,16 +104,15 @@ std::optional<std::pair<u64, Shader* const>> ShaderDiskCache::UseProgrammableVer
 
         ExtraVSConfig extra_config = parent.CalcExtraConfig(config);
 
-        auto program =
-            Common::HashableString(GLSL::GenerateVertexShader(setup, config, extra_config));
+        auto spirv = SPIRV::GenerateVertexShader(setup, config, extra_config);
 
-        if (program.empty()) {
+        if (spirv.empty()) {
             LOG_ERROR(Render_Vulkan, "Failed to retrieve programmable vertex shader");
             programmable_vertex_map.erase(config_hash);
             return {};
         }
 
-        const u64 spirv_id = program.Hash();
+        const u64 spirv_id = Common::ComputeHash64(spirv.data(), spirv.size() * sizeof(u32));
 
         auto [iter_prog, new_program] =
             programmable_vertex_cache.try_emplace(spirv_id, parent.instance);
@@ -121,15 +121,13 @@ std::optional<std::pair<u64, Shader* const>> ShaderDiskCache::UseProgrammableVer
         if (new_program) {
             LOG_NEW_OBJECT(Render_Vulkan, "New VS SPIRV {:016X}", spirv_id);
 
-            shader.program = std::move(program);
             const vk::Device device = parent.instance.GetDevice();
-            parent.shader_workers.QueueWork([device, &shader, this, spirv_id] {
-                auto spirv = CompileGLSL(shader.program, vk::ShaderStageFlagBits::eVertex);
-                AppendVSSPIRV(vs_cache, spirv, spirv_id);
-                shader.program.clear();
-                shader.module = CompileSPV(spirv, device);
-                shader.MarkDone();
-            });
+            parent.shader_workers.QueueWork(
+                [device, &shader, this, spirv_id, spirv = std::move(spirv)] {
+                    AppendVSSPIRV(vs_cache, spirv, spirv_id);
+                    shader.module = CompileSPV(spirv, device);
+                    shader.MarkDone();
+                });
         }
 
         AppendVSConfigProgram(vs_cache, config, setup, config_hash, spirv_id);
@@ -217,8 +215,7 @@ std::optional<std::pair<u64, Shader* const>> ShaderDiskCache::UseFixedGeometrySh
                 extra.use_clip_planes = parent.profile.has_clip_planes;
                 extra.separable_shader = true;
 
-                const auto code = GLSL::GenerateFixedGeometryShader(gs_config, extra);
-                const auto spirv = CompileGLSL(code, vk::ShaderStageFlagBits::eGeometry);
+                const auto spirv = SPIRV::GenerateFixedGeometryShader(gs_config, extra);
                 shader.module = CompileSPV(spirv, parent.instance.GetDevice());
                 shader.MarkDone();
 
