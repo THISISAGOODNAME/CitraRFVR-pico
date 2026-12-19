@@ -36,12 +36,23 @@ public:
 
     bool ConvertDS24S8ToRGBA8(Surface& source, Surface& dest, const VideoCore::TextureCopy& copy);
 
+    bool ConvertRG8ToD16(Surface& source, Surface& dest, const VideoCore::TextureCopy& copy);
+
+    bool ConvertRGBA8ToDS24S8(Surface& source, Surface& dest, const VideoCore::TextureCopy& copy);
+
+    bool ConvertRGBA4ToRGB5A1(Surface& source, Surface& dest, const VideoCore::TextureCopy& copy);
+
     bool DepthToBuffer(Surface& source, vk::Buffer buffer,
                        const VideoCore::BufferTextureCopy& copy);
 
 private:
     vk::Pipeline MakeComputePipeline(vk::ShaderModule shader, vk::PipelineLayout layout);
     vk::Pipeline MakeDepthStencilBlitPipeline();
+    vk::Pipeline MakeDepthReinterpretPipeline(vk::ShaderModule fragment_shader,
+                                              VideoCore::PixelFormat depth_format,
+                                              bool write_stencil);
+    bool ReinterpretColorPass(Surface& source, Surface& dest, const VideoCore::TextureCopy& copy,
+                              vk::Pipeline pipeline, vk::RenderPass renderpass);
     vk::Pipeline MakeFilterPipeline(
         vk::ShaderModule fragment_shader, vk::PipelineLayout layout,
         VideoCore::PixelFormat color_format = VideoCore::PixelFormat::RGBA8);
@@ -96,6 +107,13 @@ private:
     vk::Pipeline depth_blit_pipeline;
     vk::Sampler linear_sampler;
     vk::Sampler nearest_sampler;
+
+    /// Lazily compiled fragment shaders/pipelines for color->depth and RGBA4->RGB5A1 reinterprets
+    vk::ShaderModule rg8_to_d16_frag{};
+    vk::Pipeline rg8_to_d16_pipeline{};
+    vk::ShaderModule rgba8_to_d24s8_frag{};
+    vk::Pipeline rgba8_to_d24s8_pipeline{};
+    vk::ShaderModule rgba4_to_rgb5a1_frag{};
 
     /// Cache of texture filter pipelines (keyed by shader+layout+format hash)
     std::unordered_map<std::uint64_t, vk::Pipeline> filter_pipeline_cache;

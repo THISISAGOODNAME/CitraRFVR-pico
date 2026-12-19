@@ -328,6 +328,12 @@ bool TextureRuntime::Reinterpret(Surface& source, Surface& dest,
 
     if (src_format == PixelFormat::D24S8 && dst_format == PixelFormat::RGBA8) {
         blit_helper.ConvertDS24S8ToRGBA8(source, dest, copy);
+    } else if (src_format == PixelFormat::RG8 && dst_format == PixelFormat::D16) {
+        return blit_helper.ConvertRG8ToD16(source, dest, copy);
+    } else if (src_format == PixelFormat::RGBA8 && dst_format == PixelFormat::D24S8) {
+        return blit_helper.ConvertRGBA8ToDS24S8(source, dest, copy);
+    } else if (src_format == PixelFormat::RGBA4 && dst_format == PixelFormat::RGB5A1) {
+        return blit_helper.ConvertRGBA4ToRGB5A1(source, dest, copy);
     } else {
         LOG_WARNING(Render_Vulkan, "Unimplemented reinterpretation {} -> {}",
                     VideoCore::PixelFormatAsString(src_format),

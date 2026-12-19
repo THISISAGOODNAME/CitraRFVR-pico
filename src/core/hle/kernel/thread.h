@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <memory>
 #include <span>
 #include <string>
@@ -413,6 +414,10 @@ public:
     std::shared_ptr<WakeupCallback> wakeup_callback{};
 
     const u32 core_id;
+
+    /// True if WakeAfterDelay() may have scheduled a ThreadWakeupEventType for this thread that
+    /// has not yet been unscheduled. Not serialized; conservatively set to true on savestate load.
+    std::atomic<bool> has_wakeup_event{false};
 
 private:
     ThreadManager& thread_manager;
