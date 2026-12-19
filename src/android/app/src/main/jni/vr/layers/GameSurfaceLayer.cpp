@@ -379,7 +379,10 @@ void GameSurfaceLayer::FrameLowerPanel(const XrSpace&                   space,
     XrCompositionLayerQuad layer     = {};
 
     layer.type       = XR_TYPE_COMPOSITION_LAYER_QUAD;
+#ifndef CITRAVR_PICO
+    // PICO already presents the lower-screen crop upright; flipping it again inverts it.
     layer.next       = &kVerticalFlipLayout;
+#endif
     layer.layerFlags = XR_COMPOSITION_LAYER_CORRECT_CHROMATIC_ABERRATION_BIT;
 
     layer.space = space;

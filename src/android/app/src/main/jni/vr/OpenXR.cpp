@@ -17,6 +17,8 @@ License     :   Licensed under GPLv3 or any later version.
 
 #include <openxr/openxr_platform.h>
 
+#include <algorithm>
+#include <string_view>
 #include <vector>
 
 #include <assert.h>
@@ -61,6 +63,8 @@ void       OXR_CheckErrors(XrResult result, const char* function, bool failOnErr
    ================================================================================
    */
 namespace {
+std::vector<const char*> enabledExtensions;
+
 [[maybe_unused]] void XrEnumerateLayerProperties() {
     XrResult                          result;
     PFN_xrEnumerateApiLayerProperties xrEnumerateApiLayerProperties;
@@ -91,8 +95,7 @@ namespace {
 }
 
 // Next return code: -3
-int XrCheckRequiredExtensions(const char* const* requiredExtensionNames,
-                              const size_t       numRequiredExtensions) {
+int XrCheckRequiredExtensions(std::vector<const char*>& extensions) {
 
 #ifndef NDEBUG
     XrEnumerateLayerProperties();
@@ -135,27 +138,33 @@ int XrCheckRequiredExtensions(const char* const* requiredExtensionNames,
         }
 #endif
 
-        for (uint32_t i = 0; i < numRequiredExtensions; i++) {
-            bool found = false;
-            for (uint32_t j = 0; j < numOutputExtensions; j++) {
-                if (!strcmp(requiredExtensionNames[i], extensionProperties[j].extensionName)) {
-                    ALOGD("Found required extension {}", requiredExtensionNames[i]);
-                    found = true;
-                    break;
-                }
-            }
-            if (!found) {
-                ALOGE("Failed to find required extension {}", requiredExtensionNames[i]);
+        const auto offered = [&](const char* name) {
+            return std::ranges::any_of(extensionProperties, [name](const auto& property) {
+                return std::string_view(property.extensionName) == name;
+            });
+        };
+        for (const char* name : extensions) {
+            if (!offered(name)) {
+                ALOGE("Failed to find required extension {}", name);
                 return -2;
             }
         }
+#ifdef CITRAVR_PICO
+        for (const char* name : {"XR_BD_controller_interaction",
+                                 "XR_BD_ultra_controller_interaction"}) {
+            if (offered(name)) {
+                extensions.push_back(name);
+            }
+        }
+#endif
     }
     return 0;
 }
 
-XrInstance XrInstanceCreate() {
+XrInstance XrInstanceCreate([[maybe_unused]] JavaVM* jvm,
+                            [[maybe_unused]] jobject activityObject) {
     // Check that the extensions required are present.
-    static const char* const requiredExtensionNames[] = {
+    std::vector<const char*> extensions{
         XR_KHR_OPENGL_ES_ENABLE_EXTENSION_NAME,
         XR_EXT_PERFORMANCE_SETTINGS_EXTENSION_NAME,
         XR_KHR_ANDROID_THREAD_SETTINGS_EXTENSION_NAME,
@@ -163,15 +172,16 @@ XrInstance XrInstanceCreate() {
         XR_KHR_COMPOSITION_LAYER_EQUIRECT2_EXTENSION_NAME,
         XR_KHR_ANDROID_SURFACE_SWAPCHAIN_EXTENSION_NAME,
         XR_FB_COMPOSITION_LAYER_IMAGE_LAYOUT_EXTENSION_NAME,
+#ifdef CITRAVR_PICO
+        XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME,
+#else
         XR_FB_COMPOSITION_LAYER_SETTINGS_EXTENSION_NAME,
         XR_FB_PASSTHROUGH_EXTENSION_NAME,
         XR_META_PERFORMANCE_METRICS_EXTENSION_NAME,
+#endif
     };
-    static constexpr size_t numRequiredExtensions =
-        sizeof(requiredExtensionNames) / sizeof(requiredExtensionNames[0]);
 
-    BAIL_ON_ERR(XrCheckRequiredExtensions(&requiredExtensionNames[0], numRequiredExtensions),
-                XR_NULL_HANDLE);
+    BAIL_ON_ERR(XrCheckRequiredExtensions(extensions), XR_NULL_HANDLE);
 
     XrApplicationInfo appInfo = {};
     strcpy(appInfo.applicationName, "Citra");
@@ -187,16 +197,23 @@ XrInstance XrInstanceCreate() {
     ici.applicationInfo       = appInfo;
     ici.enabledApiLayerCount  = 0;
     ici.enabledApiLayerNames  = NULL;
-    ici.enabledExtensionCount = numRequiredExtensions;
-    ici.enabledExtensionNames = requiredExtensionNames;
+    ici.enabledExtensionCount = static_cast<uint32_t>(extensions.size());
+    ici.enabledExtensionNames = extensions.data();
+#ifdef CITRAVR_PICO
+    XrInstanceCreateInfoAndroidKHR androidInfo{XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR};
+    androidInfo.applicationVM = jvm;
+    androidInfo.applicationActivity = activityObject;
+    ici.next = &androidInfo;
+#endif
 
     XrResult   initResult;
     XrInstance instanceLocal;
-    OXR(initResult = xrCreateInstance(&ici, &instanceLocal));
+    initResult = xrCreateInstance(&ici, &instanceLocal);
     if (initResult != XR_SUCCESS) {
         ALOGE("ERROR({}()): Failed to create XR mInstance: {}.", __FUNCTION__, initResult);
         return XR_NULL_HANDLE;
     }
+    enabledExtensions = std::move(extensions);
     // Log runtime instance info
     {
         XrInstanceProperties instanceInfo;
@@ -213,7 +230,7 @@ XrInstance XrInstanceCreate() {
 
 // Next return code: -2
 int32_t XrInitializeLoaderTrampoline(JavaVM* jvm, jobject activityObject) {
-    PFN_xrInitializeLoaderKHR xrInitializeLoaderKHR;
+    PFN_xrInitializeLoaderKHR xrInitializeLoaderKHR = nullptr;
     xrGetInstanceProcAddr(XR_NULL_HANDLE, "xrInitializeLoaderKHR",
                           (PFN_xrVoidFunction*)&xrInitializeLoaderKHR);
     if (xrInitializeLoaderKHR != nullptr) {
@@ -223,7 +240,8 @@ int32_t XrInitializeLoaderTrampoline(JavaVM* jvm, jobject activityObject) {
         loaderInitializeInfoAndroid.next               = NULL;
         loaderInitializeInfoAndroid.applicationVM      = jvm;
         loaderInitializeInfoAndroid.applicationContext = activityObject;
-        xrInitializeLoaderKHR((XrLoaderInitInfoBaseHeaderKHR*)&loaderInitializeInfoAndroid);
+        BAIL_ON_ERR(xrInitializeLoaderKHR(
+                        (XrLoaderInitInfoBaseHeaderKHR*)&loaderInitializeInfoAndroid), -2);
     } else {
         ALOGE("{}(): xrInitializeLoaderKHR is NULL", __FUNCTION__);
         return -1;
@@ -295,6 +313,12 @@ size_t GetMaxLayerCount(const XrInstance& instanceLocal, const XrSystemId& syste
 } // anonymous namespace
 
 XrInstance& OpenXr::GetInstance() { return instance; }
+
+bool OpenXr::HasExtension(std::string_view name) {
+    return std::ranges::any_of(enabledExtensions, [name](const char* enabled) {
+        return name == enabled;
+    });
+}
 
 int32_t OpenXr::Init(JavaVM* const jvm, const jobject activityObject) {
     for (int eye = 0; eye < 2; eye++) { mViewConfigurationViews[eye] = {}; }
@@ -456,7 +480,7 @@ int OpenXr::OpenXRInit(JavaVM* const jvm, const jobject activityObject) {
     /////////////////////////////////////
     // Create the OpenXR instance.
     /////////////////////////////////////
-    mInstance = XrInstanceCreate();
+    mInstance = XrInstanceCreate(jvm, activityObject);
     if (mInstance == XR_NULL_HANDLE) {
         ALOGE("Failed to create XR instance");
         return -2;
@@ -525,5 +549,7 @@ void OpenXr::Shutdown() {
     if (mInstance != XR_NULL_HANDLE) {
         OXR(xrDestroyInstance(mInstance));
         mInstance = XR_NULL_HANDLE;
+        instance = XR_NULL_HANDLE;
+        enabledExtensions.clear();
     }
 }

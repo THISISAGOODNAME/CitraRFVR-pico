@@ -106,13 +106,12 @@ InputStateStatic::InputStateStatic(const XrInstance& instance, const XrSession& 
     mSqueezeTriggerAction = CreateAction(mActionSet, XR_ACTION_TYPE_BOOLEAN_INPUT,
                                          "squeeze_trigger", nullptr, 2, handSubactionPaths);
 
-    XrPath interactionProfilePath = XR_NULL_PATH;
-    OXR(xrStringToPath(instance, "/interaction_profiles/oculus/touch_controller",
-                       &interactionProfilePath));
-
-    // Create bindings for Quest controllers.
-    {
-        // Map bindings
+    const auto suggest = [&](const char* profile, bool pico) {
+        XrPath interactionProfilePath = XR_NULL_PATH;
+        if (XR_FAILED(xrStringToPath(instance, profile, &interactionProfilePath))) {
+            ALOGW("Cannot resolve controller profile {}", profile);
+            return;
+        }
 
         std::vector<XrActionSuggestedBinding> bindings;
         bindings.push_back(
@@ -125,9 +124,11 @@ InputStateStatic::InputStateStatic(const XrInstance& instance, const XrSession& 
             ActionSuggestedBinding(instance, mYButtonAction, "/user/hand/left/input/y/click"));
 
         bindings.push_back(ActionSuggestedBinding(instance, mLeftHandIndexTriggerAction,
-                                                  "/user/hand/left/input/trigger"));
+                            pico ? "/user/hand/left/input/trigger/click"
+                                 : "/user/hand/left/input/trigger"));
         bindings.push_back(ActionSuggestedBinding(instance, mRightHandIndexTriggerAction,
-                                                  "/user/hand/right/input/trigger"));
+                            pico ? "/user/hand/right/input/trigger/click"
+                                 : "/user/hand/right/input/trigger"));
         bindings.push_back(
             ActionSuggestedBinding(instance, mHandPoseAction, "/user/hand/left/input/aim/pose"));
         bindings.push_back(
@@ -144,30 +145,42 @@ InputStateStatic::InputStateStatic(const XrInstance& instance, const XrSession& 
         bindings.push_back(ActionSuggestedBinding(instance, mThumbClickAction,
                                                   "/user/hand/left/input/thumbstick/click"));
 
-        bindings.push_back(ActionSuggestedBinding(instance, mThumbRestTouchAction,
-                                                  "/user/hand/left/input/thumbrest/touch"));
-        bindings.push_back(ActionSuggestedBinding(instance, mThumbRestTouchAction,
-                                                  "/user/hand/right/input/thumbrest/touch"));
+        if (!pico) {
+            bindings.push_back(ActionSuggestedBinding(instance, mThumbRestTouchAction,
+                                                      "/user/hand/left/input/thumbrest/touch"));
+            bindings.push_back(ActionSuggestedBinding(instance, mThumbRestTouchAction,
+                                                      "/user/hand/right/input/thumbrest/touch"));
+        }
 
         bindings.push_back(ActionSuggestedBinding(instance, mSqueezeTriggerAction,
-                                                  "/user/hand/right/input/squeeze/value"));
+                            pico ? "/user/hand/right/input/squeeze/click"
+                                 : "/user/hand/right/input/squeeze/value"));
         bindings.push_back(ActionSuggestedBinding(instance, mSqueezeTriggerAction,
-                                                  "/user/hand/left/input/squeeze/value"));
+                            pico ? "/user/hand/left/input/squeeze/click"
+                                 : "/user/hand/left/input/squeeze/value"));
 
         XrInteractionProfileSuggestedBinding suggestedBindings = {};
         suggestedBindings.type                   = XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING;
         suggestedBindings.interactionProfile     = interactionProfilePath;
-        suggestedBindings.suggestedBindings      = &bindings[0];
-        suggestedBindings.countSuggestedBindings = bindings.size();
-        OXR(xrSuggestInteractionProfileBindings(instance, &suggestedBindings));
+        suggestedBindings.suggestedBindings      = bindings.data();
+        suggestedBindings.countSuggestedBindings = static_cast<uint32_t>(bindings.size());
+        ALOGI("Suggested controller profile {}: {}", profile,
+              xrSuggestInteractionProfileBindings(instance, &suggestedBindings));
+    };
 
-        // Attach to session
-        XrSessionActionSetsAttachInfo attachInfo = {};
-        attachInfo.type                          = XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO;
-        attachInfo.countActionSets               = 1;
-        attachInfo.actionSets                    = &mActionSet;
-        OXR(xrAttachSessionActionSets(session, &attachInfo));
+    suggest("/interaction_profiles/oculus/touch_controller", false);
+    if (OpenXr::HasExtension("XR_BD_controller_interaction")) {
+        suggest("/interaction_profiles/bytedance/pico4_controller", true);
+        suggest("/interaction_profiles/bytedance/pico_neo3_controller", true);
     }
+    if (OpenXr::HasExtension("XR_BD_ultra_controller_interaction")) {
+        suggest("/interaction_profiles/bytedance/pico_ultra_controller_bd", true);
+    }
+
+    XrSessionActionSetsAttachInfo attachInfo = {XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};
+    attachInfo.countActionSets = 1;
+    attachInfo.actionSets = &mActionSet;
+    OXR(xrAttachSessionActionSets(session, &attachInfo));
 }
 
 InputStateStatic::~InputStateStatic() {
@@ -273,17 +286,23 @@ void InputStateFrame::SyncButtonsAndThumbSticks(
     mThumbStickClickState[RIGHT_CONTROLLER] = SyncButtonState(
         session, staticState->mThumbClickAction, staticState->mRightHandSubactionPath);
 
-    // Sync thumbrest touch states
+    // PICO controllers have no thumbrest sensor. Holding a stick click provides the
+    // existing thumbrest modifier (for example, right click + left stick for the D-pad).
+#ifdef CITRAVR_PICO
+    mThumbrestTouchState[LEFT_CONTROLLER] = mThumbStickClickState[LEFT_CONTROLLER];
+    mThumbrestTouchState[RIGHT_CONTROLLER] = mThumbStickClickState[RIGHT_CONTROLLER];
+#else
     mThumbrestTouchState[LEFT_CONTROLLER] = SyncButtonState(
         session, staticState->mThumbRestTouchAction, staticState->mLeftHandSubactionPath);
     mThumbrestTouchState[RIGHT_CONTROLLER] = SyncButtonState(
         session, staticState->mThumbRestTouchAction, staticState->mRightHandSubactionPath);
+#endif
 
     // Sync index trigger states
     mIndexTriggerState[LEFT_CONTROLLER] = SyncButtonState(
-        session, staticState->mLeftHandIndexTriggerAction, staticState->mLeftHandSubactionPath);
+        session, staticState->mLeftHandIndexTriggerAction);
     mIndexTriggerState[RIGHT_CONTROLLER] = SyncButtonState(
-        session, staticState->mRightHandIndexTriggerAction, staticState->mRightHandSubactionPath);
+        session, staticState->mRightHandIndexTriggerAction);
 
     // Sync squeeze trigger states
     mSqueezeTriggerState[LEFT_CONTROLLER] = SyncButtonState(

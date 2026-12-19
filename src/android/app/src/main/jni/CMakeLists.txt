@@ -50,6 +50,11 @@ target_link_libraries(citra-android PRIVATE audio_core citra_common citra_core i
 target_link_libraries(citra-android PRIVATE android camera2ndk GLESv3 inih jnigraphics
   log mediandk openxr_loader yuv)
 
+option(CITRAVR_PICO "Enable PICO OpenXR platform adaptations" OFF)
+if (CITRAVR_PICO)
+    target_compile_definitions(citra-android PRIVATE CITRAVR_PICO)
+endif()
+
 if (ENABLE_OPENGL)
     target_sources(citra-android PRIVATE
         emu_window/emu_window_gl.cpp

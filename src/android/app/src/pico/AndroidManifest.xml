@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:horizonos="http://schemas.horizonos/sdk"
+    xmlns:tools="http://schemas.android.com/tools">
+    <horizonos:uses-horizonos-sdk tools:node="remove" />
+    <uses-feature android:name="com.oculus.feature.PASSTHROUGH" tools:node="remove" />
+    <uses-feature android:name="com.oculus.feature.BOUNDARYLESS_APP" tools:node="remove" />
+    <uses-permission android:name="org.khronos.openxr.permission.OPENXR" />
+
+    <application android:label="CitraVR (PICO)" tools:replace="android:label">
+        <meta-data android:name="pvr.sdk.version" android:value="OpenXR" />
+        <meta-data android:name="pxr.sdk.version_code" android:value="590" />
+
+        <!-- Keep the Android game browser launchable in Shared Space. Only the game is VR. -->
+        <activity android:name="org.citra.citra_emu.vr.VrActivity">
+            <meta-data android:name="pvr.app.type" android:value="vr" />
+            <intent-filter tools:node="removeAll" />
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="org.khronos.openxr.intent.category.IMMERSIVE_HMD" />
+                <category android:name="pvr.intent.category.VR" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

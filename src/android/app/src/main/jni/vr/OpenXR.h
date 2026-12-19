@@ -22,6 +22,7 @@ License     :   Licensed under GPLv3 or any later version.
 #include <openxr/openxr_platform.h>
 
 #include <memory> // for unique_ptr
+#include <string_view>
 
 #define OXR(func) OXR_CheckErrors(func, #func, true);
 void OXR_CheckErrors(XrResult result, const char* function, bool failOnError);
@@ -30,6 +31,7 @@ class OpenXr {
 
 public:
     static XrInstance& GetInstance();
+    static bool        HasExtension(std::string_view name);
     int32_t            Init(JavaVM* const jvm, const jobject activityObject);
     void               Shutdown();
 

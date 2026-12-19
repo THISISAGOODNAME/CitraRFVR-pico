@@ -100,6 +100,7 @@ android {
         // There are no product flavors; CitraVR is always the sideloaded ("vanilla") variant.
         // Kotlin and native code still check the flavor to gate googlePlay-only behavior.
         buildConfigField("String", "FLAVOR", "\"vanilla\"")
+        buildConfigField("boolean", "PICO_BUILD", "false")
     }
 
     val keystoreFile = System.getenv("ANDROID_KEYSTORE_FILE")
@@ -143,6 +144,17 @@ android {
             initWith(getByName("release"))
             applicationIdSuffix = ".playtest"
             versionNameSuffix = "-playtest"
+        }
+
+        register("pico") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".pico"
+            versionNameSuffix = "-pico"
+            signingConfig = signingConfigs.getByName("debug")
+            buildConfigField("boolean", "PICO_BUILD", "true")
+            externalNativeBuild {
+                cmake { arguments("-DCITRAVR_PICO=ON") }
+            }
         }
 
         // Signed by debug key disallowing distribution on Play Store.

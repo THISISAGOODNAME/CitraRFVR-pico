@@ -12,6 +12,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.Display
 import android.view.View
+import org.citra.citra_emu.BuildConfig
 import org.citra.citra_emu.NativeLibrary
 import org.citra.citra_emu.activities.EmulationActivity
 import org.citra.citra_emu.features.settings.ui.SettingsActivity
@@ -198,11 +199,16 @@ class VrActivity : EmulationActivity() {
             gameTitle: String?, gameTitleId: Long
         ) {
             val intent = Intent(context, VrActivity::class.java)
-            val mainDisplayId = getMainDisplay(context)
-            if (mainDisplayId < 0) {
-                throw RuntimeException("Could not find main display")
+            val options = if (BuildConfig.PICO_BUILD) {
+                // Let PICO OS move the game from the 2D browser into its XR task.
+                intent.action = Intent.ACTION_VIEW
+                intent.addCategory("org.khronos.openxr.intent.category.IMMERSIVE_HMD")
+                null
+            } else {
+                val mainDisplayId = getMainDisplay(context)
+                check(mainDisplayId >= 0) { "Could not find main display" }
+                ActivityOptions.makeBasic().setLaunchDisplayId(mainDisplayId).toBundle()
             }
-            val options = ActivityOptions.makeBasic().setLaunchDisplayId(mainDisplayId)
             intent.setFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK or
                         Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -213,9 +219,9 @@ class VrActivity : EmulationActivity() {
             (context as Activity).finish()
             if (context is ContextWrapper) {
                 val baseContext = context.baseContext
-                baseContext.startActivity(intent, options.toBundle())
+                baseContext.startActivity(intent, options)
             } else {
-                context.startActivity(intent, options.toBundle())
+                context.startActivity(intent, options)
             }
         }
 

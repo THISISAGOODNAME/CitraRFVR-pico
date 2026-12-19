@@ -67,7 +67,9 @@ void       PrioritizeTid(const int tid) {
           OXR(xrGetInstanceProcAddr(OpenXr::GetInstance(), "xrSetAndroidApplicationThreadKHR",
                                     (PFN_xrVoidFunction*)(&pfnSetAndroidApplicationThreadKHR)));
 
-          OXR(pfnSetAndroidApplicationThreadKHR(gSession, XR_ANDROID_THREAD_TYPE_RENDERER_MAIN_KHR, tid));
+          OXR_CheckErrors(
+              pfnSetAndroidApplicationThreadKHR(gSession, XR_ANDROID_THREAD_TYPE_RENDERER_MAIN_KHR, tid),
+              "xrSetAndroidApplicationThreadKHR", false);
           gPriorityTid = tid;
           ALOGD("Setting prio tid from original code {}", vr::gPriorityTid);
 }
@@ -382,7 +384,8 @@ private:
                VRSettings::values.vr_environment ==
                    static_cast<int32_t>(VRSettings::VREnvironmentType::PASSTHROUGH));
         // If user set "Void" in settings, don't render passthrough
-        if (VRSettings::values.vr_environment !=
+        if (OpenXr::HasExtension(XR_FB_PASSTHROUGH_EXTENSION_NAME) &&
+            VRSettings::values.vr_environment !=
             static_cast<int32_t>(VRSettings::VREnvironmentType::VOID)) {
             mPassthroughLayer = std::make_unique<PassthroughLayer>(gOpenXr->mSession);
         }
@@ -489,13 +492,25 @@ private:
             OXR(xrBeginFrame(gOpenXr->mSession, &bfd));
         }
 
+#ifdef CITRAVR_PICO
+        // PICO advances its launch overlay to FOCUSED only after frame submissions.
+        // Keep the frame loop alive without rendering or using poses while it does so.
+        if (!frameState.shouldRender || !appState.mHasFocus) {
+            const XrFrameEndInfo emptyFrame{XR_TYPE_FRAME_END_INFO, nullptr,
+                                            frameState.predictedDisplayTime,
+                                            XR_ENVIRONMENT_BLEND_MODE_OPAQUE, 0, nullptr};
+            OXR(xrEndFrame(gOpenXr->mSession, &emptyFrame));
+            return;
+        }
+#endif
+
         ///////////////////////////////////////////////////
         // Get tracking, space, projection info for frame.
         ///////////////////////////////////////////////////
 
         // Re-initialize the reference spaces on the first frame so
         // it is in-sync with user
-        if (mFrameIndex == 1) {
+        if (mFrameIndex == 1 || gOpenXr->mViewSpace == XR_NULL_HANDLE) {
             CreateRuntimeInitatedReferenceSpaces(frameState.predictedDisplayTime);
         }
 
@@ -1091,9 +1106,22 @@ private:
                     }
                 } break;
                 case XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED:
-                    ALOGV("{}(): Received "
-                          "XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED event",
-                          __func__);
+                    for (const char* hand : {"/user/hand/left", "/user/hand/right"}) {
+                        XrPath handPath = XR_NULL_PATH;
+                        XrInteractionProfileState profile{XR_TYPE_INTERACTION_PROFILE_STATE};
+                        if (XR_SUCCEEDED(xrStringToPath(gOpenXr->mInstance, hand, &handPath)) &&
+                            XR_SUCCEEDED(xrGetCurrentInteractionProfile(
+                                gOpenXr->mSession, handPath, &profile)) &&
+                            profile.interactionProfile != XR_NULL_PATH) {
+                            char text[XR_MAX_PATH_LENGTH]{};
+                            uint32_t length = 0;
+                            if (XR_SUCCEEDED(xrPathToString(gOpenXr->mInstance,
+                                                          profile.interactionProfile,
+                                                          sizeof(text), &length, text))) {
+                                ALOGI("{} uses {}", hand, text);
+                            }
+                        }
+                    }
                     break;
                 case XR_TYPE_EVENT_DATA_PERF_SETTINGS_EXT: {
                     const XrEventDataPerfSettingsEXT* pfs =
@@ -1142,7 +1170,7 @@ private:
         lastState = newState.state;
         switch (newState.state) {
             case XR_SESSION_STATE_FOCUSED:
-                ALOGV("{}(): Received XR_SESSION_STATE_FOCUSED event", __func__);
+                ALOGI("OpenXR session is focused");
                 newAppState.mHasFocus = true;
                 break;
             case XR_SESSION_STATE_VISIBLE:
@@ -1185,11 +1213,13 @@ private:
                     gOpenXr->mInstance, "xrPerfSettingsSetPerformanceLevelEXT",
                     (PFN_xrVoidFunction*)(&pfnPerfSettingsSetPerformanceLevelEXT)));
 
-                OXR(pfnPerfSettingsSetPerformanceLevelEXT(gOpenXr->mSession,
-                                                          XR_PERF_SETTINGS_DOMAIN_CPU_EXT,
-                                                          VRSettings::values.cpu_level));
-                OXR(pfnPerfSettingsSetPerformanceLevelEXT(
-                    gOpenXr->mSession, XR_PERF_SETTINGS_DOMAIN_GPU_EXT, kGpuPerfLevel));
+                OXR_CheckErrors(pfnPerfSettingsSetPerformanceLevelEXT(
+                                    gOpenXr->mSession, XR_PERF_SETTINGS_DOMAIN_CPU_EXT,
+                                    VRSettings::values.cpu_level),
+                                "xrPerfSettingsSetPerformanceLevelEXT (CPU)", false);
+                OXR_CheckErrors(pfnPerfSettingsSetPerformanceLevelEXT(
+                                    gOpenXr->mSession, XR_PERF_SETTINGS_DOMAIN_GPU_EXT, kGpuPerfLevel),
+                                "xrPerfSettingsSetPerformanceLevelEXT (GPU)", false);
                 ALOGI("{}(): Set clock levels to CPU:{}, GPU:{}", __FUNCTION__,
                       VRSettings::values.cpu_level, kGpuPerfLevel);
 
@@ -1200,14 +1230,17 @@ private:
 
                 if (vr::gPriorityTid > 0) {
                     ALOGD("Setting prio tid from main {}", vr::gPriorityTid);
-                    OXR(pfnSetAndroidApplicationThreadKHR(gOpenXr->mSession,
-                                                          XR_ANDROID_THREAD_TYPE_RENDERER_MAIN_KHR,
-                                                          vr::gPriorityTid));
+                    OXR_CheckErrors(pfnSetAndroidApplicationThreadKHR(
+                                        gOpenXr->mSession, XR_ANDROID_THREAD_TYPE_RENDERER_MAIN_KHR,
+                                        vr::gPriorityTid),
+                                    "xrSetAndroidApplicationThreadKHR (renderer)", false);
                 } else {
                     ALOGD("Not setting prio tid from main");
                 }
-                OXR(pfnSetAndroidApplicationThreadKHR(
-                    gOpenXr->mSession, XR_ANDROID_THREAD_TYPE_APPLICATION_MAIN_KHR, gettid()));
+                OXR_CheckErrors(pfnSetAndroidApplicationThreadKHR(
+                                    gOpenXr->mSession, XR_ANDROID_THREAD_TYPE_APPLICATION_MAIN_KHR,
+                                    gettid()),
+                                "xrSetAndroidApplicationThreadKHR (application)", false);
 
                 if (mGameSurfaceLayer) {
                     ALOGD("SetSurface");
@@ -1534,6 +1567,10 @@ extern "C" JNIEXPORT void JNICALL Java_org_citra_citra_1emu_vr_utils_VrMessageQu
 
 extern "C" JNIEXPORT jfloatArray JNICALL
 Java_org_citra_citra_1emu_vr_ui_VrRibbonLayer_nativeGetStatsOXR(JNIEnv* env, jobject thiz) {
+#ifdef CITRAVR_PICO
+    // PICO OS does not expose Meta's compositor performance counters.
+    return nullptr;
+#else
 
     if (vr::gSession == XR_NULL_HANDLE || OpenXr::GetInstance() == XR_NULL_HANDLE) {
         return nullptr;
@@ -1650,4 +1687,5 @@ Java_org_citra_citra_1emu_vr_ui_VrRibbonLayer_nativeGetStatsOXR(JNIEnv* env, job
     env->SetFloatArrayRegion(result, 0, 17, metricsArray);
 
     return result;
+#endif
 }

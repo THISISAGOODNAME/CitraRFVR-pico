@@ -247,6 +247,7 @@ class GamesFragment : Fragment() {
         val baseVersion = UpdateChecker.Version.parse(BuildConfig.BASE_RELEASE_VERSION)
         @Suppress("SimplifyBooleanWithConstants", "RedundantSuppression")
         if (!BuildConfig.DEBUG &&
+            !BuildConfig.PICO_BUILD &&
             !BuildUtil.isPlaytestBuild &&
             !BuildUtil.isGooglePlayBuild &&
             BooleanSetting.CHECK_FOR_UPDATES.boolean &&
