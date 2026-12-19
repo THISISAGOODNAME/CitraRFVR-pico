@@ -181,6 +181,17 @@ public:
         return fragment_shader_barycentric;
     }
 
+    /// Returns true when VK_EXT_graphics_pipeline_library with fast linking is supported
+    bool IsGraphicsPipelineLibrarySupported() const {
+        return graphics_pipeline_library;
+    }
+
+    /// Maximum supported pipeline fragment shading rate as log2 of square side (0: 1x1, 1: 2x2,
+    /// 2: 4x4)
+    u32 MaxShadingRateLog2() const {
+        return max_shading_rate_log2;
+    }
+
     /// Returns the vendor ID of the physical device
     u32 GetVendorID() const {
         return properties.vendorID;
@@ -332,6 +343,8 @@ protected:
     bool image_format_list{};
     bool pipeline_creation_cache_control{};
     bool fragment_shader_barycentric{};
+    bool graphics_pipeline_library{};
+    u32 max_shading_rate_log2{};
     bool shader_stencil_export{};
     bool external_memory_host{};
     u64 min_imported_host_pointer_alignment{};

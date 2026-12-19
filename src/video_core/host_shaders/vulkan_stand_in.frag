@@ -159,7 +159,6 @@ layout (set = 0, binding = 2, std140) uniform fs_data {
     vec3 tex_lod_bias;
     vec4 tex_border_color[3];
     vec4 blend_color;
-    vec4 tex_size[3];
 
     // x: the comparisons of the alpha with its reference that pass (1 less, 2 equal, 4 greater);
     // y: the depth, 0 the rasterizer's, 1 the vertex stage's (W-buffering), 2 by scale and offset;
@@ -324,7 +323,7 @@ MED vec4 Sample2D(sampler2D tex, int unit, vec2 coord) {
                 texel = texture(tex, at, tex_lod_bias[unit] - float(si_stage_count.y));
             } else {
                 texel = textureLod(tex, at,
-                                   getLod(coord * tex_size[unit].xy) + tex_lod_bias[unit] -
+                                   getLod(coord * vec2(textureSize(tex, 0))) + tex_lod_bias[unit] -
                                        float(si_stage_count.y));
             }
         }
@@ -349,7 +348,7 @@ MED vec4 SampleUnit0() {
         } else {
             vec2 uv = si_units[0].w != 0 ? texcoord0 : texcoord0 / vec2(texcoord0_w);
             uint z = uint(max(0, int(min(abs(texcoord0_w), 1.0) * 16777215.0) - shadow_texture_bias));
-            vec2 size = tex_size[0].xy;
+            vec2 size = vec2(textureSize(tex0, 0));
             ivec2 whole_size = ivec2(size);
             vec2 coord = fma(size, uv, vec2(-0.5));
             vec2 coord_floor = floor(coord);
@@ -357,7 +356,7 @@ MED vec4 SampleUnit0() {
             ivec2 i = ivec2(coord_floor);
             // The four texels around the point with one gather, at the corner they share: it
             // returns those at (0, 1), (1, 1), (1, 0) and (0, 0), in that order
-            uvec4 texels = textureGather(tex0, (coord_floor + vec2(1.0)) * tex_size[0].zw, 0);
+            uvec4 texels = textureGather(tex0, (coord_floor + vec2(1.0)) / size, 0);
             vec2 s_xy = vec2(CompareShadow(i, whole_size, texels.w, z),
                              CompareShadow(i + ivec2(1, 0), whole_size, texels.z, z));
             vec2 s_zw = vec2(CompareShadow(i + ivec2(0, 1), whole_size, texels.x, z),
@@ -784,12 +783,12 @@ void Lighting() {
         bool two_sided = (light & LIGHT_TWO_SIDED) != 0;
 
         vec3 light_vector = light_src[num].position;
-        float light_distance = light_src[num].position_length;
+        float light_distance;
         BRANCH if ((light & LIGHT_DIRECTIONAL) == 0) {
             light_vector = light_vector + view;
-            light_distance = length(light_vector);
-            light_vector = normalize(light_vector);
         }
+        light_distance = length(light_vector);
+        light_vector = normalize(light_vector);
         vec3 half_vector = normalized_view + light_vector;
 
         float facing = dot(light_vector, normal);

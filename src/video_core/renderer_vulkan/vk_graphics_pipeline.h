@@ -4,12 +4,19 @@
 
 #pragma once
 
+#include <atomic>
+#include <memory>
+#include <mutex>
+#include <span>
+#include <unordered_map>
 #include "common/hash.h"
 #include "common/thread_worker.h"
+#include "common/unique_function.h"
 #include "video_core/pica/regs_pipeline.h"
 #include "video_core/pica/regs_rasterizer.h"
 #include "video_core/rasterizer_cache/pixel_format.h"
 #include "video_core/renderer_vulkan/vk_common.h"
+#include "video_core/renderer_vulkan/vk_stand_in_config.h"
 
 #define LAYOUT_HASH static_cast<u64>(sizeof(T)), static_cast<u64>(alignof(T))
 #define FIELD_HASH(x) static_cast<u64>(offsetof(T, x)), static_cast<u64>(sizeof(x))
@@ -299,6 +306,8 @@ struct PipelineInfo : Common::HashableStruct<StaticPipelineInfo> {
     [[nodiscard]] u16 GetFinalColorWriteMask(const Instance& instance);
 };
 
+void SetStandInDriverCache(vk::PipelineCache cache);
+
 struct Shader : public Common::AsyncHandle {
     explicit Shader(const Instance& instance);
     explicit Shader(const Instance& instance, std::span<const u32> spirv);
@@ -309,9 +318,35 @@ struct Shader : public Common::AsyncHandle {
         return module;
     }
 
+    bool CompileIfUnclaimed();
+
     vk::ShaderModule module;
     vk::Device device;
     std::string program;
+    Common::UniqueFunction<void> compile;
+    std::atomic_flag compile_claimed;
+};
+
+struct PipelinePart {
+    std::mutex build_mutex;
+    std::atomic_bool is_built{false};
+    vk::UniquePipeline pipeline;
+};
+
+class PipelineParts {
+public:
+    PipelinePart& Get(u64 key) {
+        std::scoped_lock lock{mutex};
+        auto& part = parts[key];
+        if (!part) {
+            part = std::make_unique<PipelinePart>();
+        }
+        return *part;
+    }
+
+private:
+    std::mutex mutex;
+    std::unordered_map<u64, std::unique_ptr<PipelinePart>> parts;
 };
 
 class GraphicsPipeline : public Common::AsyncHandle {
@@ -319,12 +354,14 @@ public:
     explicit GraphicsPipeline(const Instance& instance, RenderManager& renderpass_cache,
                               const PipelineInfo& info, vk::PipelineCache pipeline_cache,
                               vk::PipelineLayout layout, std::array<Shader*, 3> stages,
-                              Common::ThreadWorker* worker);
+                              Common::ThreadWorker* worker, PipelineParts* parts = nullptr);
     ~GraphicsPipeline();
 
     bool TryBuild(bool wait_built);
 
     bool Build(bool fail_on_compile_required = false);
+
+    bool BuildNowOrWait();
 
     [[nodiscard]] vk::Pipeline Handle() const noexcept {
         return *pipeline;
@@ -334,6 +371,7 @@ private:
     const Instance& instance;
     RenderManager& renderpass_cache;
     Common::ThreadWorker* worker;
+    PipelineParts* parts;
 
     vk::UniquePipeline pipeline;
     vk::PipelineLayout pipeline_layout;
@@ -342,6 +380,7 @@ private:
     PipelineInfo info;
     std::array<Shader*, 3> stages;
     bool is_pending{};
+    std::atomic_flag build_claimed;
 };
 
 } // namespace Vulkan

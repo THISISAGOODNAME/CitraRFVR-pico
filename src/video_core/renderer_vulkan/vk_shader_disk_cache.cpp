@@ -247,12 +247,15 @@ GraphicsPipeline* ShaderDiskCache::GetPipeline(const PipelineInfo& info) {
             // the pipeline info so that it is transferable.
             parent.UseTrivialGeometryShader();
         }
+        PipelineParts* const parts =
+            parent.instance.IsGraphicsPipelineLibrarySupported() ? &pipeline_parts : nullptr;
         it.value() = std::make_unique<GraphicsPipeline>(
             parent.instance, parent.renderpass_cache, info, *parent.driver_pipeline_cache,
-            *parent.pipeline_layout, parent.current_shaders, &parent.pipeline_workers);
+            *parent.pipeline_layout, parent.current_shaders, &parent.pipeline_workers, parts);
     }
 
-    if (known_graphic_pipelines.emplace(hash).second) {
+    if (!IsStandInShader(info.state.shader_ids[1]) &&
+        known_graphic_pipelines.emplace(hash).second) {
         LOG_NEW_OBJECT(Render_Vulkan, "New Pipeline {:016X}", hash);
 
         PLConfigEntry entry{
@@ -1449,9 +1452,11 @@ bool ShaderDiskCache::InitPLCache(const std::atomic_bool& stop_loading,
             info.state = entry->pl_info;
 
             auto [it_pl, _] = graphics_pipelines.try_emplace(pl_hash_opt);
+            PipelineParts* const parts =
+                parent.instance.IsGraphicsPipelineLibrarySupported() ? &pipeline_parts : nullptr;
             it_pl.value() = std::make_unique<GraphicsPipeline>(
                 parent.instance, parent.renderpass_cache, info, *parent.driver_pipeline_cache,
-                *parent.pipeline_layout, shaders, &parent.pipeline_workers);
+                *parent.pipeline_layout, shaders, &parent.pipeline_workers, parts);
 
             it_pl.value()->TryBuild(false);
 

@@ -4,10 +4,14 @@
 
 #pragma once
 
+#include <memory>
+#include <unordered_map>
+#include <unordered_set>
 #include "video_core/rasterizer_accelerated.h"
 #include "video_core/renderer_vulkan/vk_descriptor_update_queue.h"
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
 #include "video_core/renderer_vulkan/vk_render_manager.h"
+#include "video_core/renderer_vulkan/vk_stand_in.h"
 #include "video_core/renderer_vulkan/vk_stream_buffer.h"
 #include "video_core/renderer_vulkan/vk_texture_runtime.h"
 
@@ -137,6 +141,19 @@ private:
     StreamBuffer stream_buffer;     ///< Vertex+Index buffer
     StreamBuffer uniform_buffer;    ///< Uniform buffer
     StreamBuffer texture_buffer;    ///< Texture buffer
+    struct StandInEntry {
+        StandInConfig config{};
+        u32 variant{};
+        bool known{};
+    };
+
+    StandInEntry* StandInEntryOfDraw(u32 rate);
+    GraphicsPipeline* FindStandIn(PipelineInfo& info, PipelineCache::Bindings& bindings,
+                                  PipelineCache::ChosenShader& own);
+    u32 StandInRateOfDraw() const;
+    void RefreshStandIn();
+    void WarmStandIn(u32 rate);
+
     StreamBuffer texture_lf_buffer; ///< Texture Light-Fog buffer
     vk::UniqueBufferView texture_lf_view;
     vk::UniqueBufferView texture_rg_view;
@@ -145,7 +162,17 @@ private:
     u32 uniform_size_aligned_vs_pica;
     u32 uniform_size_aligned_vs;
     u32 uniform_size_aligned_fs;
+    u32 uniform_size_aligned_stand_in;
     bool async_shaders{false};
+
+    std::unique_ptr<StandIn> stand_in;
+    vk::DescriptorSet stand_in_buffer_set{};
+    const Framebuffer* draw_framebuffer{};
+    const void* stand_in_warmed_for{};
+    std::unordered_set<u64> stand_in_warmed;
+    std::unordered_map<u64, StandInEntry> stand_in_configs;
+    u32 stand_in_frame_counter{};
+    u64 stand_in_draws{};
 };
 
 } // namespace Vulkan

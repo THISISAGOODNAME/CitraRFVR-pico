@@ -14,7 +14,6 @@
 #include "common/logging/log.h"
 #include "video_core/host_shaders/vulkan_stand_in_frag.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
-#include "video_core/renderer_vulkan/vk_shader_timing.h"
 #include "video_core/renderer_vulkan/vk_shader_util.h"
 #include "video_core/renderer_vulkan/vk_stand_in.h"
 #include "video_core/shader/generator/shader_gen.h"
@@ -244,7 +243,6 @@ StandIn::StandIn(const Instance& instance_, bool fast_mode_)
             Common::ComputeHash64(uuid.data(), uuid.size()), u64{instance.GetVendorID()},
             u64{instance.GetDeviceID()},
             u64{instance.GetPhysicalDevice().getProperties().driverVersion},
-            u64{instance.OwnDriverVersion()},
             Common::ComputeHash64(HostShaders::VULKAN_STAND_IN_FRAG.data(),
                                   HostShaders::VULKAN_STAND_IN_FRAG.size()),
             u64{barycentric}, u64{tangent_basis}, u64{fast_mode});
@@ -292,7 +290,6 @@ StandIn::StandIn(const Instance& instance_, bool fast_mode_)
     std::array<std::vector<u32>, NUM_VARIANTS> cached_spirv;
     bool spirv_cache_hit = false;
     {
-        [[maybe_unused]] const auto load_start = ShaderTiming::Clock::now();
         std::vector<u32> words;
         if (FileUtil::IOFile file{spv_cache_path, "rb"}; file.IsOpen()) {
             const std::size_t bytes = file.GetSize();
@@ -325,9 +322,8 @@ StandIn::StandIn(const Instance& instance_, bool fast_mode_)
                     shaders[variant]->MarkDone();
                 }
                 LOG_INFO(Render_Vulkan,
-                         "Stand-in fragment shader: loaded {} cached SPIR-V variants in {:.1f} ms "
-                         "from {}",
-                         NUM_VARIANTS, ShaderTiming::MsSince(load_start), spv_cache_path);
+                         "Stand-in fragment shader: loaded {} cached SPIR-V variants from {}",
+                         NUM_VARIANTS, spv_cache_path);
             }
         }
     }
@@ -341,7 +337,6 @@ StandIn::StandIn(const Instance& instance_, bool fast_mode_)
         Shader* const shader = shaders[variant].get();
         // Compiled by the worker, or by the build of a pipeline that comes to need it before
         shader->compile = [this, shader, variant, barycentric, tangent_basis, built_spirv] {
-            [[maybe_unused]] const auto start = ShaderTiming::Clock::now();
             u32 tex0_kind = 0;
             u32 writes_depth = 0;
             u32 shadow_target = 0;
@@ -407,18 +402,12 @@ StandIn::StandIn(const Instance& instance_, bool fast_mode_)
                           variant);
             }
             shader->module = CompileSPV(spirv, instance.GetDevice());
-            LOG_SHADER_TIMING("Stand-in fragment shader {} compiled: {:.1f} ms, {} words", variant,
-                              ShaderTiming::MsSince(start), spirv.size());
             (*built_spirv)[variant] = std::move(spirv);
             shader->MarkDone();
         };
-        worker.QueueWork([shader] {
-            PlaceBuildWorker(true);
-            shader->CompileIfUnclaimed();
-        });
+        worker.QueueWork([shader] { shader->CompileIfUnclaimed(); });
     }
     worker.QueueWork([this, built_spirv, spv_cache_path] {
-        PlaceBuildWorker(true);
         std::size_t total_words = 3 + NUM_VARIANTS;
         for (u32 v = 0; v < NUM_VARIANTS; v++) {
             shaders[v]->WaitDone();
@@ -504,17 +493,9 @@ const char* StandInWhyNotKnown(const FSConfig& fs, const Pica::Shader::UserConfi
     }
     const bool blend_emul = framebuffer.requested_rgb_blend.RequiresMinMaxEmulation() ||
                             framebuffer.requested_alpha_blend.RequiresMinMaxEmulation();
-    const bool own_pixel = texture.own_pixel != 0;
-    const bool custom_normal = user.use_custom_normal != 0 && fs.lighting.enable != 0 &&
-                               framebuffer.color_unused == 0;
+    const bool custom_normal = user.use_custom_normal != 0 && fs.lighting.enable != 0;
     const bool non_2d_unit0 =
         bound_to_unit_0 == TextureType::Shadow2D || bound_to_unit_0 == TextureType::TextureCube;
-    if (own_pixel) {
-        if (framebuffer.shadow_rendering || blend_emul || custom_normal ||
-            ((texture.own_pixel & 1u) == 0 && non_2d_unit0)) {
-            return "own-pixel read combined with incompatible shader mode";
-        }
-    }
     if (custom_normal) {
         if (framebuffer.shadow_rendering || blend_emul || non_2d_unit0) {
             return "custom normal map combined with incompatible shader mode";
@@ -551,19 +532,8 @@ bool StandInConfigure(const FSConfig& fs, const Pica::Shader::UserConfig& user,
     using Scissor = Pica::RasterizerRegs::ScissorMode;
     const Scissor scissor = framebuffer.scissor_test_mode.Value();
     config.frame.y =
-        framebuffer.depth_from_viewport                                                   ? 0
-        : framebuffer.depthmap_enable == Pica::RasterizerRegs::DepthBuffering::WBuffering ? 1
-                                                                                          : 2;
+        framebuffer.depthmap_enable == Pica::RasterizerRegs::DepthBuffering::WBuffering ? 1 : 2;
     config.frame.z = scissor == Scissor::Disabled ? 0 : scissor == Scissor::Include ? 2 : 1;
-    if (framebuffer.color_unused) {
-        // Nobody reads the colour (FSConfig::KeepDepthOnly): the fragment is placed and given
-        // its depth, no more
-        variant =
-            kind * 2 + (framebuffer.depth_from_viewport ? 0u : 1u) + STAND_IN_LIT_VARIANTS;
-        config.stage_count.y = static_cast<s32>(rate_log2);
-        config.frame.x = AlphaTestMask(Pica::FramebufferRegs::CompareFunc::Always);
-        return true;
-    }
     config.frame.x = AlphaTestMask(framebuffer.alpha_test_func.Value());
     if (texture.fog_mode == Pica::TexturingRegs::FogMode::Fog) {
         config.frame.w = texture.fog_flip ? 2 : 1;
@@ -585,7 +555,7 @@ bool StandInConfigure(const FSConfig& fs, const Pica::Shader::UserConfig& user,
         config.stage_count.z = 0;
         break;
     }
-    config.stage_count.w = static_cast<s32>(texture.own_pixel.Value());
+    config.stage_count.w = 0;
 
     // A bit for each unit something takes
     u32 units_taken = 0;
@@ -688,12 +658,6 @@ bool StandInConfigure(const FSConfig& fs, const Pica::Shader::UserConfig& user,
             if (!there) {
                 config.luts[which].x = as_red ? LUT_AS_RED : LUT_CONSTANT;
                 config.lut_values[which].y = 1.f;
-            } else if (lut.flat == LutConfig::FlatZero) {
-                config.luts[which].x = LUT_CONSTANT;
-                config.lut_values[which].y = 0.f;
-            } else if (lut.flat == LutConfig::FlatOne) {
-                config.luts[which].x = LUT_CONSTANT;
-                config.lut_values[which].y = lut.GetScale();
             } else {
                 config.luts[which].x = LUT_LOOKED_UP;
                 config.luts[which].y = static_cast<s32>(lut.type.Value());
@@ -719,16 +683,11 @@ bool StandInConfigure(const FSConfig& fs, const Pica::Shader::UserConfig& user,
         for (u32 index = 0; index < src_num; index++) {
             const Pica::Shader::Light light = lighting.lights[index];
             const bool last = index == src_num - 1;
-            const bool spec0_used = !light.specular_0_zero;
-            const bool spec1_used = !light.specular_1_zero;
-            const bool primary_used = !light.diffuse_zero || !light.ambient_zero;
-            const bool secondary_used = spec0_used || spec1_used;
+            const bool spec0_used = true;
+            const bool spec1_used = true;
+            const bool primary_used = true;
+            const bool secondary_used = true;
             const bool light_used = primary_used || secondary_used;
-            // A light without a colour adds nothing; only the last one is gone through all the
-            // same, for the Fresnel factor it gives
-            if (!light_used && !(last && fresnel)) {
-                continue;
-            }
             s32 bits = 0;
             if (light.directional) {
                 bits |= LIGHT_DIRECTIONAL;
@@ -746,13 +705,9 @@ bool StandInConfigure(const FSConfig& fs, const Pica::Shader::UserConfig& user,
                     attenuated = true;
                 }
                 if (light.spot_atten_enable && supported(Sampler::SpotlightAttenuation)) {
-                    if (light.spot_one) {
-                        bits |= LIGHT_SPOT_FLAT;
-                    } else {
-                        bits |= LIGHT_SPOT;
-                        attenuated = true;
-                        note_input(lighting.lut_sp);
-                    }
+                    bits |= LIGHT_SPOT;
+                    attenuated = true;
+                    note_input(lighting.lut_sp);
                 }
                 if (spec0_used) {
                     bits |= LIGHT_SPECULAR_0;
@@ -776,18 +731,11 @@ bool StandInConfigure(const FSConfig& fs, const Pica::Shader::UserConfig& user,
                 if (lighting.shadow_secondary && light.shadow_enable) {
                     bits |= LIGHT_SHADOW_SECONDARY;
                 }
-                // Where the generated shader passes over the rest of a light that adds nothing
-                // at a pixel, this one does
-                const bool facing_scales_all =
-                    light.ambient_zero && (!secondary_used || lighting.clamp_highlights);
                 const bool looks_up =
                     (spec0_used && d0_looked_up) ||
                     (spec1_used && (d1_looked_up || rr_looked_up || rg_looked_up || rb_looked_up));
-                if (looks_up && (facing_scales_all || attenuated)) {
+                if (looks_up && attenuated) {
                     bits |= LIGHT_SKIPS;
-                    if (facing_scales_all) {
-                        bits |= LIGHT_SKIPS_FACING_AWAY;
-                    }
                 }
             }
             config.lights[count].x = static_cast<s32>(light.num.Value());
@@ -885,13 +833,9 @@ bool StandInConfigure(const FSConfig& fs, const Pica::Shader::UserConfig& user,
     }
 
     const bool lit = lighting.enable != 0;
-    const bool uses_own_pixel = texture.own_pixel != 0;
     const bool uses_custom_normal = user.use_custom_normal != 0 && lit;
     if (framebuffer.shadow_rendering) {
         variant = STAND_IN_SHADOW_BASE + kind;
-    } else if (uses_own_pixel) {
-        variant = (lit || uses_proctex) ? STAND_IN_OWN_PIXEL_FULL_VARIANT
-                                        : STAND_IN_OWN_PIXEL_FAST_VARIANT;
     } else if (uses_blend_emul) {
         variant = (!lit && !uses_proctex && kind == 0) ? STAND_IN_BLEND_FAST_VARIANT
                                                        : (STAND_IN_BLEND_FULL_BASE + kind);
@@ -902,8 +846,7 @@ bool StandInConfigure(const FSConfig& fs, const Pica::Shader::UserConfig& user,
                                       : (STAND_IN_PROCTEX_LIT_BASE + kind);
     } else {
         // Hot common path: 6 lit + 6 unlit plain variants with zero extra register pressure.
-        variant = kind * 2 + (framebuffer.depth_from_viewport ? 0u : 1u) +
-                  (lit ? 0u : STAND_IN_LIT_VARIANTS);
+        variant = kind * 2 + 1u + (lit ? 0u : STAND_IN_LIT_VARIANTS);
     }
     config.stage_count.y =
         static_cast<s32>(variant < STAND_IN_COARSE_VARIANTS ? rate_log2 : 0u);
@@ -914,14 +857,10 @@ bool StandInConfigure(const FSConfig& fs, const Pica::Shader::UserConfig& user,
             continue;
         }
         Common::Vec4i& out = config.units[unit];
-        if ((texture.single_level >> unit) & 1) {
-            out.x = 1;
-        } else {
-            out.x = texture.hardware_lod ? 2 : 3;
-        }
+        out.x = 3;
         out.y = static_cast<s32>(texture.texture_border_color[unit].enable_s.Value()) |
                 static_cast<s32>(texture.texture_border_color[unit].enable_t.Value()) << 1;
-        out.z = static_cast<s32>((texture.rows_from_top >> unit) & 1);
+        out.z = 0;
     }
     if (config.units[0].x != 0) {
         if (texture0_type == TextureType::Disabled) {

@@ -71,6 +71,8 @@ static_assert(sizeof(FSUniformData) < 16384,
 struct VSUniformData {
     u32 enable_clip1;
     u32 flip_viewport;
+    float depth_scale;
+    float depth_offset;
     alignas(16) Common::Vec4f clip_coef;
 
     //VR data at the end to ensure it doesn't interfere with existing uniforms' alignment
@@ -90,9 +92,9 @@ struct VSPicaUniformData {
 
     u32 b;
     alignas(16) std::array<Common::Vec4u, 4> i;
-    alignas(16) std::array<Common::Vec4f, 96> f;
+    alignas(16) std::array<Common::Vec4f, 97> f;
 };
-static_assert(sizeof(VSPicaUniformData) == 1616,
+static_assert(sizeof(VSPicaUniformData) == 1632,
               "The size of the VSPicaUniformData does not match the structure in the shader");
 static_assert(sizeof(VSPicaUniformData) < 16384,
               "VSPicaUniformData structure must be less than 16kb as per the OpenGL spec");

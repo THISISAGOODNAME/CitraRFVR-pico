@@ -70,6 +70,34 @@ public:
     /// Binds a pipeline using the provided information
     bool BindPipeline(PipelineInfo& info, bool wait_built = false);
 
+    struct Bindings {
+        std::array<vk::DescriptorSet, NumRasterizerSets> sets;
+        std::array<u32, NumDynamicOffsets> offsets;
+    };
+    [[nodiscard]] Bindings CurrentBindings() const {
+        return {bound_descriptor_sets, offsets};
+    }
+    GraphicsPipeline* FindPipeline(PipelineInfo& info, bool wait_built);
+    void BindFound(GraphicsPipeline* pipeline, const PipelineInfo& info, const Bindings& bindings);
+
+    struct ChosenShader {
+        Shader* shader{};
+        u64 hash{};
+    };
+    [[nodiscard]] ChosenShader ChosenFor(Pica::Shader::Generator::ProgramType type) const {
+        return {current_shaders[type], shader_hashes[type]};
+    }
+    void RestoreShader(Pica::Shader::Generator::ProgramType type, const ChosenShader& chosen) {
+        current_shaders[type] = chosen.shader;
+        shader_hashes[type] = chosen.hash;
+    }
+    [[nodiscard]] const void* DiskCacheIdentity() const {
+        return curr_disk_cache.get();
+    }
+    [[nodiscard]] const Pica::Shader::Profile& Profile() const {
+        return profile;
+    }
+
     Pica::Shader::Generator::ExtraVSConfig CalcExtraConfig(
         const Pica::Shader::Generator::PicaVSConfig& config);
 

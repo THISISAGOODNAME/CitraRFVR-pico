@@ -86,6 +86,8 @@ RasterizerVulkan::RasterizerVulkan(Memory::MemorySystem& memory, Pica::PicaCore&
         Common::AlignUp<u32>(sizeof(VSPicaUniformData), uniform_buffer_alignment);
     uniform_size_aligned_vs = Common::AlignUp<u32>(sizeof(VSUniformData), uniform_buffer_alignment);
     uniform_size_aligned_fs = Common::AlignUp<u32>(sizeof(FSUniformData), uniform_buffer_alignment);
+    uniform_size_aligned_stand_in =
+        Common::AlignUp<u32>(sizeof(StandInUniformData), uniform_buffer_alignment);
 
     // Define vertex layout for software shaders
     MakeSoftwareVertexLayout();
@@ -112,6 +114,24 @@ RasterizerVulkan::RasterizerVulkan(Memory::MemorySystem& memory, Pica::PicaCore&
     });
 
     scheduler.RegisterOnSubmit([&renderpass_cache] { renderpass_cache.EndRendering(); });
+
+    if (async_shaders && instance.IsGraphicsPipelineLibrarySupported()) {
+        stand_in_buffer_set = pipeline_cache.Acquire(DescriptorHeapType::Buffer);
+        update_queue.AddBuffer(stand_in_buffer_set, 0, uniform_buffer.Handle(), 0,
+                               sizeof(VSPicaUniformData));
+        update_queue.AddBuffer(stand_in_buffer_set, 1, uniform_buffer.Handle(), 0,
+                               sizeof(VSUniformData));
+        update_queue.AddBuffer(stand_in_buffer_set, 2, uniform_buffer.Handle(), 0,
+                               sizeof(StandInUniformData));
+        update_queue.AddTexelBuffer(stand_in_buffer_set, 3, *texture_lf_view);
+        update_queue.AddTexelBuffer(stand_in_buffer_set, 4, *texture_rg_view);
+        update_queue.AddTexelBuffer(stand_in_buffer_set, 5, *texture_rgba_view);
+        const bool fast_mode = instance.MaxShadingRateLog2() == 0;
+        stand_in = std::make_unique<StandIn>(instance, fast_mode);
+        LOG_INFO(Render_Vulkan, "Stand-in shaders enabled (fast_mode={}, max_shading_rate={}x{})",
+                 fast_mode, 1u << instance.MaxShadingRateLog2(),
+                 1u << instance.MaxShadingRateLog2());
+    }
 
     // Prepare the static buffer descriptor set.
     const auto buffer_set = pipeline_cache.Acquire(DescriptorHeapType::Buffer);
@@ -144,6 +164,9 @@ RasterizerVulkan::~RasterizerVulkan() = default;
 void RasterizerVulkan::TickFrame() {
     scheduler.WaitWorker();
     res_cache.TickFrame();
+    if (stand_in && (++stand_in_frame_counter % 120) == 0) {
+        stand_in->StoreDriverCacheWhenGrown();
+    }
 }
 
 void RasterizerVulkan::LoadDefaultDiskResources(
@@ -478,7 +501,19 @@ bool RasterizerVulkan::AccelerateDrawBatchInternal(bool is_indexed) {
 
     const bool wait_built = !async_shaders || regs.pipeline.num_vertices <= 6;
     if (!pipeline_cache.BindPipeline(pipeline_info, wait_built)) {
-        return true;
+        if (!stand_in) {
+            return true;
+        }
+        PipelineInfo stand_in_info{};
+        PipelineCache::Bindings stand_in_bindings{};
+        PipelineCache::ChosenShader own_fs{};
+        GraphicsPipeline* const stand_in_pipeline =
+            FindStandIn(stand_in_info, stand_in_bindings, own_fs);
+        if (!stand_in_pipeline) {
+            return true;
+        }
+        pipeline_cache.BindFound(stand_in_pipeline, stand_in_info, stand_in_bindings);
+        pipeline_cache.RestoreShader(Pica::Shader::Generator::ProgramType::FS, own_fs);
     }
 
     const DrawParams params = {
@@ -571,6 +606,10 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed) {
 
     pipeline_info.state.attachments.color = framebuffer->Format(SurfaceType::Color);
     pipeline_info.state.attachments.depth = framebuffer->Format(SurfaceType::Depth);
+    draw_framebuffer = framebuffer;
+    if (stand_in) {
+        RefreshStandIn();
+    }
 
     // Update scissor uniforms
     const auto [scissor_x1, scissor_y2, scissor_x2, scissor_y1] = fb_helper.Scissor();
@@ -1066,6 +1105,123 @@ void RasterizerVulkan::SwitchDiskResources(u64 title_id) {
     if (switch_disk_resources_callback) {
         switch_disk_resources_callback(VideoCore::LoadCallbackStage::Complete, 0, 0, "");
     }
+}
+
+RasterizerVulkan::StandInEntry* RasterizerVulkan::StandInEntryOfDraw(u32 rate) {
+    if (stand_in_configs.size() >= 4096) {
+        stand_in_configs.clear();
+    }
+    const PipelineCache::ChosenShader own =
+        pipeline_cache.ChosenFor(Pica::Shader::Generator::ProgramType::FS);
+    const auto bound_to_unit_0 = regs.texturing.texture0.type.Value();
+    const auto [it, is_new] = stand_in_configs.try_emplace(Common::HashCombine(
+        own.hash, u64{static_cast<u32>(bound_to_unit_0)}, u64{rate}, u64{user_config.raw}));
+    StandInEntry& entry = it->second;
+    if (is_new) {
+        Pica::Shader::FSConfig fs{regs};
+        fs.ApplyProfile(pipeline_cache.Profile());
+        entry.known =
+            StandIn::Configure(fs, user_config, bound_to_unit_0, rate, entry.config, entry.variant);
+        if (!entry.known) {
+            const char* const why = StandIn::WhyNotKnown(fs, user_config, bound_to_unit_0);
+            LOG_INFO(Render_Vulkan, "Stand-in fragment shader: unsupported draw ({})",
+                     why ? why : "unknown");
+        }
+    }
+    return entry.known ? &entry : nullptr;
+}
+
+GraphicsPipeline* RasterizerVulkan::FindStandIn(PipelineInfo& info,
+                                                PipelineCache::Bindings& bindings,
+                                                PipelineCache::ChosenShader& own) {
+    using ProgramType = Pica::Shader::Generator::ProgramType;
+    own = pipeline_cache.ChosenFor(ProgramType::FS);
+    const u32 rate = StandInRateOfDraw();
+    StandInEntry* const found = StandInEntryOfDraw(rate);
+    if (!found) {
+        return nullptr;
+    }
+    StandInEntry& entry = *found;
+
+    pipeline_cache.RestoreShader(
+        ProgramType::FS, {stand_in->ShaderOf(entry.variant), StandIn::IdOf(entry.variant, rate)});
+    info = pipeline_info;
+    GraphicsPipeline* const pipeline = pipeline_cache.FindPipeline(info, true);
+    if (!pipeline || !pipeline->IsDone()) {
+        pipeline_cache.RestoreShader(ProgramType::FS, own);
+        return nullptr;
+    }
+
+    auto [data, offset, invalidate] =
+        uniform_buffer.Map(uniform_size_aligned_stand_in, uniform_buffer_alignment);
+    std::memcpy(data, &fs_data, sizeof(fs_data));
+    std::memcpy(data + sizeof(fs_data), &entry.config, sizeof(entry.config));
+    uniform_buffer.Commit(uniform_size_aligned_stand_in);
+    if (invalidate) {
+        vs_data_dirty = true;
+        fs_data_dirty = true;
+        pica.vs_setup.uniforms_dirty = true;
+        UploadUniforms(true);
+    }
+    bindings = pipeline_cache.CurrentBindings();
+    bindings.sets[0] = stand_in_buffer_set;
+    bindings.offsets[2] = static_cast<u32>(offset);
+    stand_in_draws++;
+    return pipeline;
+}
+
+u32 RasterizerVulkan::StandInRateOfDraw() const {
+    const u32 whole_scale = draw_framebuffer ? draw_framebuffer->Scale() : 1u;
+    const u32 rate = std::min(instance.MaxShadingRateLog2(), whole_scale >= 4   ? 2u
+                                                             : whole_scale >= 2 ? 1u
+                                                                                : 0u);
+    return StandInShadingRateFor(rate, 1u);
+}
+
+void RasterizerVulkan::RefreshStandIn() {
+    if (stand_in_warmed_for != pipeline_cache.DiskCacheIdentity()) {
+        stand_in_warmed_for = pipeline_cache.DiskCacheIdentity();
+        stand_in_warmed.clear();
+    }
+    const u32 rate = StandInRateOfDraw();
+    const u64 key = Common::HashCombine(Common::ComputeStructHash64(pipeline_info.state.attachments),
+                                        u64{rate});
+    if (stand_in_warmed.contains(key) || stand_in_warmed.size() >= 64) {
+        return;
+    }
+    stand_in_warmed.insert(key);
+    WarmStandIn(rate);
+}
+
+void RasterizerVulkan::WarmStandIn(u32 rate) {
+    using ProgramType = Pica::Shader::Generator::ProgramType;
+    const PipelineCache::ChosenShader vs = pipeline_cache.ChosenFor(ProgramType::VS);
+    const PipelineCache::ChosenShader gs = pipeline_cache.ChosenFor(ProgramType::GS);
+    const PipelineCache::ChosenShader fs = pipeline_cache.ChosenFor(ProgramType::FS);
+    PipelineInfo info = pipeline_info;
+    info.state.vertex_layout = software_layout;
+    info.state.rasterization.topology.Assign(Pica::PipelineRegs::TriangleTopology::List);
+    pipeline_cache.UseTrivialVertexShader();
+    pipeline_cache.UseTrivialGeometryShader();
+    const auto warm = [&](u32 variant, u32 variant_rate) {
+        pipeline_cache.RestoreShader(
+            ProgramType::FS, {stand_in->ShaderOf(variant), StandIn::IdOf(variant, variant_rate)});
+        pipeline_cache.FindPipeline(info, false);
+    };
+    const auto& att = info.state.attachments;
+    if (att.color == VideoCore::PixelFormat::Invalid &&
+        att.depth == VideoCore::PixelFormat::Invalid) {
+        for (u32 v = STAND_IN_SHADOW_BASE; v < STAND_IN_SHADOW_BASE + 3; v++) {
+            warm(v, 0);
+        }
+    } else {
+        for (u32 v = 0; v < STAND_IN_PLAIN_VARIANTS; v++) {
+            warm(v, rate);
+        }
+    }
+    pipeline_cache.RestoreShader(ProgramType::VS, vs);
+    pipeline_cache.RestoreShader(ProgramType::GS, gs);
+    pipeline_cache.RestoreShader(ProgramType::FS, fs);
 }
 
 } // namespace Vulkan

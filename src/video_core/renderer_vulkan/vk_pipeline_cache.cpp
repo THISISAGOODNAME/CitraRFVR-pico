@@ -380,23 +380,36 @@ void PipelineCache::SwitchDiskCache(u64 title_id, const std::atomic_bool& stop_l
     }
 }
 
-bool PipelineCache::BindPipeline(PipelineInfo& info, bool wait_built) {
-    MICROPROFILE_SCOPE(Vulkan_Bind);
-
+GraphicsPipeline* PipelineCache::FindPipeline(PipelineInfo& info, bool wait_built) {
     for (u32 i = 0; i < MAX_SHADER_STAGES; i++) {
         info.state.shader_ids[i] = shader_hashes[i];
     }
 
     GraphicsPipeline* const pipeline = curr_disk_cache->GetPipeline(info);
     if (!pipeline->IsDone() && !pipeline->TryBuild(wait_built)) {
+        return nullptr;
+    }
+    return pipeline;
+}
+
+bool PipelineCache::BindPipeline(PipelineInfo& info, bool wait_built) {
+    MICROPROFILE_SCOPE(Vulkan_Bind);
+
+    GraphicsPipeline* const pipeline = FindPipeline(info, wait_built);
+    if (!pipeline) {
         return false;
     }
+    BindFound(pipeline, info, CurrentBindings());
+    return true;
+}
 
+void PipelineCache::BindFound(GraphicsPipeline* pipeline, const PipelineInfo& info,
+                              const Bindings& bindings) {
     const bool is_dirty = scheduler.IsStateDirty(StateFlags::Pipeline);
     const bool pipeline_dirty = (current_pipeline != pipeline) || is_dirty;
     scheduler.Record([this, is_dirty, pipeline_dirty, pipeline,
                       current_dynamic = current_info.dynamic_info, dynamic = info.dynamic_info,
-                      descriptor_sets = bound_descriptor_sets, offsets = offsets,
+                      descriptor_sets = bindings.sets, offsets = bindings.offsets,
                       current_rasterization = current_info.state.rasterization,
                       current_depth_stencil = current_info.state.depth_stencil,
                       rasterization = info.state.rasterization,
@@ -497,7 +510,7 @@ bool PipelineCache::BindPipeline(PipelineInfo& info, bool wait_built) {
 
         if (pipeline_dirty) {
             if (!pipeline->IsDone()) {
-                pipeline->WaitDone();
+                pipeline->BuildNowOrWait();
             }
             cmdbuf.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline->Handle());
         }
@@ -509,8 +522,6 @@ bool PipelineCache::BindPipeline(PipelineInfo& info, bool wait_built) {
     current_info = info;
     current_pipeline = pipeline;
     scheduler.MarkStateNonDirty(StateFlags::Pipeline | StateFlags::DescriptorSets);
-
-    return true;
 }
 
 ExtraVSConfig PipelineCache::CalcExtraConfig(const PicaVSConfig& config) {
