@@ -130,7 +130,8 @@ void MakeInitBarriers(vk::ImageAspectFlags aspect, u32 num_images,
     for (u32 i = 0; i < num_images; i++) {
         out_barriers[i] = vk::ImageMemoryBarrier{
             .srcAccessMask = vk::AccessFlagBits::eNone,
-            .dstAccessMask = vk::AccessFlagBits::eNone,
+            .dstAccessMask =
+                vk::AccessFlagBits::eMemoryRead | vk::AccessFlagBits::eMemoryWrite,
             .oldLayout = vk::ImageLayout::eUndefined,
             .newLayout = vk::ImageLayout::eGeneral,
             .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
@@ -167,6 +168,8 @@ void Handle::Create(u32 width, u32 height, u32 levels, TextureType type, vk::For
                     vk::ImageUsageFlags usage, vk::ImageCreateFlags flags,
                     vk::ImageAspectFlags aspect, bool need_format_list,
                     std::string_view debug_name) {
+    Destroy();
+
     const bool is_cube_map = type == TextureType::CubeMap && instance.IsLayeredRenderingSupported();
     if (!is_cube_map) {
         flags &= ~vk::ImageCreateFlagBits::eCubeCompatible;
@@ -233,7 +236,7 @@ void Handle::Create(u32 width, u32 height, u32 levels, TextureType type, vk::For
     };
     image_views[ViewType::Sample] = instance.GetDevice().createImageView(view_info);
     if (levels == 1) {
-        image_views[ViewType::Mip0] = image_views[ViewType::Mip0];
+        image_views[ViewType::Mip0] = image_views[ViewType::Sample];
     }
 
     if (!debug_name.empty() && instance.HasDebuggingToolAttached()) {
@@ -772,6 +775,11 @@ Surface::Surface(TextureRuntime& runtime_, const VideoCore::SurfaceParams& param
     if (is_color) {
         usage |= vk::ImageUsageFlagBits::eColorAttachment;
     }
+    if (traits.native == vk::Format::eR8G8B8A8Unorm && traits.storage_support) {
+        // Add Storage-usage support when available in case it is found out later that this is a
+        // shadow-source texture that will get used in the utility descriptor-set
+        usage |= vk::ImageUsageFlagBits::eStorage;
+    }
 
     const bool need_format_list = is_mutable && instance.IsImageFormatListSupported();
     handles[Type::Base].Create(width, height, levels, texture_type, format, usage, flags,
@@ -792,7 +800,7 @@ Surface::Surface(TextureRuntime& runtime_, const VideoCore::SurfaceParams& param
         std::array<vk::ImageMemoryBarrier, 3> barriers;
         MakeInitBarriers(aspect, num_images, raw_images, barriers);
         cmdbuf.pipelineBarrier(
-            vk::PipelineStageFlagBits::eTopOfPipe, vk::PipelineStageFlagBits::eTopOfPipe,
+            vk::PipelineStageFlagBits::eTopOfPipe, vk::PipelineStageFlagBits::eAllCommands,
             vk::DependencyFlagBits::eByRegion, 0, nullptr, 0, nullptr, num_images, barriers.data());
     });
 }
@@ -841,7 +849,7 @@ Surface::Surface(TextureRuntime& runtime_, const VideoCore::SurfaceBase& surface
         std::array<vk::ImageMemoryBarrier, 3> barriers;
         MakeInitBarriers(aspect, num_images, raw_images, barriers);
         cmdbuf.pipelineBarrier(
-            vk::PipelineStageFlagBits::eTopOfPipe, vk::PipelineStageFlagBits::eTopOfPipe,
+            vk::PipelineStageFlagBits::eTopOfPipe, vk::PipelineStageFlagBits::eAllCommands,
             vk::DependencyFlagBits::eByRegion, 0, nullptr, 0, nullptr, num_images, barriers.data());
     });
 
@@ -1119,13 +1127,15 @@ void Surface::ScaleUp(u32 new_scale) {
                                  DebugName(true));
     current = Type::Scaled;
 
+    handles[Type::Copy].Destroy();
+
     runtime.renderpass_cache.EndRendering();
     scheduler.Record(
         [raw_images = std::array{Image()}, aspect = traits.aspect](vk::CommandBuffer cmdbuf) {
             std::array<vk::ImageMemoryBarrier, 1> barriers;
             MakeInitBarriers(aspect, 1, raw_images, barriers);
             cmdbuf.pipelineBarrier(vk::PipelineStageFlagBits::eTopOfPipe,
-                                   vk::PipelineStageFlagBits::eTopOfPipe,
+                                   vk::PipelineStageFlagBits::eAllCommands,
                                    vk::DependencyFlagBits::eByRegion, {}, {}, barriers);
         });
 
@@ -1152,6 +1162,10 @@ u32 Surface::GetInternalBytesPerPixel() const {
 
 vk::AccessFlags Surface::AccessFlags() const noexcept {
     const bool is_color = static_cast<bool>(Aspect() & vk::ImageAspectFlagBits::eColor);
+    const bool can_be_attachment =
+        is_framebuffer ||
+        static_cast<bool>(traits.usage & (vk::ImageUsageFlagBits::eColorAttachment |
+                                          vk::ImageUsageFlagBits::eDepthStencilAttachment));
     const vk::AccessFlags attachment_flags =
         is_color
             ? vk::AccessFlagBits::eColorAttachmentRead | vk::AccessFlagBits::eColorAttachmentWrite
@@ -1160,19 +1174,23 @@ vk::AccessFlags Surface::AccessFlags() const noexcept {
 
     return vk::AccessFlagBits::eShaderRead | vk::AccessFlagBits::eTransferRead |
            vk::AccessFlagBits::eTransferWrite |
-           (is_framebuffer ? attachment_flags : vk::AccessFlagBits::eNone) |
+           (can_be_attachment ? attachment_flags : vk::AccessFlagBits::eNone) |
            (is_storage ? vk::AccessFlagBits::eShaderWrite : vk::AccessFlagBits::eNone);
 }
 
 vk::PipelineStageFlags Surface::PipelineStageFlags() const noexcept {
     const bool is_color = static_cast<bool>(Aspect() & vk::ImageAspectFlagBits::eColor);
+    const bool can_be_attachment =
+        is_framebuffer ||
+        static_cast<bool>(traits.usage & (vk::ImageUsageFlagBits::eColorAttachment |
+                                          vk::ImageUsageFlagBits::eDepthStencilAttachment));
     const vk::PipelineStageFlags attachment_flags =
         is_color ? vk::PipelineStageFlagBits::eColorAttachmentOutput
                  : vk::PipelineStageFlagBits::eEarlyFragmentTests |
                        vk::PipelineStageFlagBits::eLateFragmentTests;
 
     return vk::PipelineStageFlagBits::eTransfer | vk::PipelineStageFlagBits::eFragmentShader |
-           (is_framebuffer ? attachment_flags : vk::PipelineStageFlagBits::eNone) |
+           (can_be_attachment ? attachment_flags : vk::PipelineStageFlagBits::eNone) |
            (is_storage ? vk::PipelineStageFlagBits::eComputeShader
                        : vk::PipelineStageFlagBits::eNone);
 }
@@ -1227,7 +1245,8 @@ vk::ImageView Surface::CopyImageView() noexcept {
         std::array post_barriers = {
             vk::ImageMemoryBarrier{
                 .srcAccessMask = vk::AccessFlagBits::eTransferRead,
-                .dstAccessMask = vk::AccessFlagBits::eColorAttachmentWrite,
+                .dstAccessMask = vk::AccessFlagBits::eColorAttachmentRead |
+                                 vk::AccessFlagBits::eColorAttachmentWrite,
                 .oldLayout = vk::ImageLayout::eTransferSrcOptimal,
                 .newLayout = vk::ImageLayout::eGeneral,
                 .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
@@ -1290,7 +1309,9 @@ vk::ImageView Surface::ImageView(ViewType view_type, Type type) noexcept {
     auto aspect = traits.aspect;
 
     if (view_type == ViewType::Storage) {
-        ASSERT(traits.native == vk::Format::eR8G8B8A8Unorm);
+        ASSERT_MSG(traits.storage_support,
+                   "Creating a storage-view for format({}) which doesn't have storage-support!",
+                   vk::to_string(traits.native));
         is_storage = true;
     }
     if (view_type == ViewType::Depth || view_type == ViewType::Stencil) {

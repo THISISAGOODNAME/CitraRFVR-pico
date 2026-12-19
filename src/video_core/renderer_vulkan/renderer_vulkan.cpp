@@ -405,11 +405,15 @@ void RendererVulkan::BuildPipelines() {
         .srcColorBlendFactor = vk::BlendFactor::eConstantAlpha,
         .dstColorBlendFactor = vk::BlendFactor::eOneMinusConstantAlpha,
         .colorBlendOp = vk::BlendOp::eAdd,
-        .srcAlphaBlendFactor = vk::BlendFactor::eConstantAlpha,
-        .dstAlphaBlendFactor = vk::BlendFactor::eOneMinusConstantAlpha,
+        // Preserve the cleared opaque alpha (1.0) on the presentation target: the 3DS LCD
+        // ignores framebuffer alpha, and games like Kirby: Planet Robobot store bloom/glow
+        // masks (often 0) in alpha, which causes OpenXR Android surface compositors to blend
+        // those pixels to black.
+        .srcAlphaBlendFactor = vk::BlendFactor::eZero,
+        .dstAlphaBlendFactor = vk::BlendFactor::eOne,
         .alphaBlendOp = vk::BlendOp::eAdd,
         .colorWriteMask = vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
-                          vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA,
+                          vk::ColorComponentFlagBits::eB,
     };
 
     const vk::PipelineColorBlendStateCreateInfo color_blending = {

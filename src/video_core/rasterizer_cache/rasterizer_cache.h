@@ -1363,7 +1363,12 @@ SurfaceId RasterizerCache<T>::CreateSurface(const SurfaceParams& params,
                                             const SurfaceFlagBits& initial_flags) {
     const SurfaceId surface_id = [&] {
         const auto it = std::find_if(sentenced.begin(), sentenced.end(), [&](const auto& pair) {
-            return slot_surfaces[pair.first] == params;
+            return (slot_surfaces[pair.first] == params) &&
+                   // Only recycle the texture if its resolution scale is equal or less than the
+                   // incoming texture
+                   (slot_surfaces[pair.first].res_scale <= params.res_scale) &&
+                   // Avoid recycling a surface that may still be in use by in-flight GPU work
+                   (frame_tick > pair.second + 2);
         });
         if (it == sentenced.end()) {
             return slot_surfaces.insert(runtime, params, initial_flags);
@@ -1374,6 +1379,8 @@ SurfaceId RasterizerCache<T>::CreateSurface(const SurfaceParams& params,
     }();
     Surface& surface = slot_surfaces[surface_id];
     if (params.res_scale > surface.res_scale) {
+        // Texture is going to be upscaled, remove any previous framebuffer references
+        RemoveFramebuffers(surface_id);
         surface.ScaleUp(params.res_scale);
     }
     surface.MarkInvalid(surface.GetInterval());
