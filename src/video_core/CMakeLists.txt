@@ -33,6 +33,7 @@ add_library(video_core STATIC EXCLUDE_FROM_ALL
     pica/regs_framebuffer.h
     pica/regs_internal.cpp
     pica/regs_internal.h
+    pica/texture_usage_policy.h
     pica/regs_lcd.h
     pica/regs_lighting.h
     pica/regs_pipeline.h

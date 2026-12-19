@@ -33,6 +33,8 @@ enum Attributes {
     ATTRIBUTE_TEXCOORD0_W,
     ATTRIBUTE_NORMQUAT,
     ATTRIBUTE_VIEW,
+    ATTRIBUTE_W_DEPTH,
+    ATTRIBUTE_TANGENT,
 };
 
 enum class AttribLoadFlags : u32 {
@@ -158,6 +160,7 @@ struct ExtraVSConfig {
     u8 use_geometry_shader;
     u8 sanitize_mul;
     u8 separable_shader;
+    u8 use_tangent_basis;
 
     // Load operations to apply to the input vertex data
     std::array<AttribLoadFlags, 16> load_flags;

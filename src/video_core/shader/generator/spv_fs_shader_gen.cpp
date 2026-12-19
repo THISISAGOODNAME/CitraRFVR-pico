@@ -4,6 +4,7 @@
 
 #include <boost/container/small_vector.hpp>
 #include "video_core/shader/generator/pica_fs_config.h"
+#include "video_core/shader/generator/shader_gen.h"
 #include "video_core/shader/generator/spv_fs_shader_gen.h"
 
 namespace Pica::Shader::Generator::SPIRV {
@@ -20,7 +21,9 @@ constexpr u32 SPIRV_VERSION_1_3 = 0x00010300;
 FragmentModule::FragmentModule(const FSConfig& config_, const Profile& profile_)
     : Sirit::Module{SPIRV_VERSION_1_3}, config{config_}, profile{profile_},
       use_fragment_shader_barycentric{profile.has_fragment_shader_barycentric &&
-                                      config.lighting.enable} {
+                                      config.lighting.enable},
+      use_tangent_basis{!profile.has_geometry_shader &&
+                        !profile.has_fragment_shader_barycentric} {
     config.ApplyProfile(profile_);
     DefineArithmeticTypes();
     DefineUniformStructs();
@@ -268,62 +271,98 @@ void FragmentModule::WriteLighting() {
         surface_tangent = ConstF32(1.f, 0.f, 0.f);
     }
 
-    // Rotate the vector v by the quaternion q
-    const auto quaternion_rotate = [this](Id q, Id v) -> Id {
-        const Id q_xyz{OpVectorShuffle(vec_ids.Get(3), q, q, 0, 1, 2)};
-        const Id q_xyz_cross_v{OpCross(vec_ids.Get(3), q_xyz, v)};
-        const Id q_w{OpCompositeExtract(f32_id, q, 3)};
-        const Id val1{
-            OpFAdd(vec_ids.Get(3), q_xyz_cross_v, OpVectorTimesScalar(vec_ids.Get(3), v, q_w))};
-        const Id val2{OpVectorTimesScalar(vec_ids.Get(3), OpCross(vec_ids.Get(3), q_xyz, val1),
-                                          ConstF32(2.f))};
-        return OpFAdd(vec_ids.Get(3), v, val2);
-    };
-
-    // Perform quaternion correction in the fragment shader if fragment_shader_barycentric is
-    // supported.
-    Id normquat{};
-    if (use_fragment_shader_barycentric) {
-        const auto are_quaternions_opposite = [&](Id qa, Id qb) {
-            const Id dot_q{OpDot(f32_id, qa, qb)};
-            const Id dot_le_zero{OpFOrdLessThan(bool_id, dot_q, ConstF32(0.f))};
-            return OpCompositeConstruct(bvec_ids.Get(4), dot_le_zero, dot_le_zero, dot_le_zero,
-                                        dot_le_zero);
+    // Rotate the surface-local normal and tangent into eyespace.
+    Id normal{};
+    Id tangent{};
+    if (use_tangent_basis) {
+        // Vertex shader emitted sign-invariant eyespace basis vectors N (normquat.xyz) and T
+        // (tangent.xyz) directly from the per-vertex quaternion, so linear interpolation across a
+        // triangle never suffers from q / -q sign flips even without a GS or barycentric ext.
+        const Id interp_n{OpNormalize(vec_ids.Get(3), OpLoad(vec_ids.Get(3), normquat_id))};
+        const Id interp_t{OpNormalize(vec_ids.Get(3), OpLoad(vec_ids.Get(3), tangent_id))};
+        if (lighting.bump_mode != LightingRegs::LightingBumpMode::None) {
+            const Id interp_b{OpCross(vec_ids.Get(3), interp_n, interp_t)};
+            const Id sn_x{OpCompositeExtract(f32_id, surface_normal, 0)};
+            const Id sn_y{OpCompositeExtract(f32_id, surface_normal, 1)};
+            const Id sn_z{OpCompositeExtract(f32_id, surface_normal, 2)};
+            normal = OpFAdd(
+                vec_ids.Get(3),
+                OpFAdd(vec_ids.Get(3), OpVectorTimesScalar(vec_ids.Get(3), interp_t, sn_x),
+                       OpVectorTimesScalar(vec_ids.Get(3), interp_b, sn_y)),
+                OpVectorTimesScalar(vec_ids.Get(3), interp_n, sn_z));
+            const Id st_x{OpCompositeExtract(f32_id, surface_tangent, 0)};
+            const Id st_y{OpCompositeExtract(f32_id, surface_tangent, 1)};
+            const Id st_z{OpCompositeExtract(f32_id, surface_tangent, 2)};
+            tangent = OpFAdd(
+                vec_ids.Get(3),
+                OpFAdd(vec_ids.Get(3), OpVectorTimesScalar(vec_ids.Get(3), interp_t, st_x),
+                       OpVectorTimesScalar(vec_ids.Get(3), interp_b, st_y)),
+                OpVectorTimesScalar(vec_ids.Get(3), interp_n, st_z));
+        } else {
+            normal = interp_n;
+            tangent = interp_t;
+        }
+    } else {
+        // Rotate the vector v by the quaternion q
+        const auto quaternion_rotate = [this](Id q, Id v) -> Id {
+            const Id q_xyz{OpVectorShuffle(vec_ids.Get(3), q, q, 0, 1, 2)};
+            const Id q_xyz_cross_v{OpCross(vec_ids.Get(3), q_xyz, v)};
+            const Id q_w{OpCompositeExtract(f32_id, q, 3)};
+            const Id val1{OpFAdd(vec_ids.Get(3), q_xyz_cross_v,
+                                 OpVectorTimesScalar(vec_ids.Get(3), v, q_w))};
+            const Id val2{OpVectorTimesScalar(vec_ids.Get(3), OpCross(vec_ids.Get(3), q_xyz, val1),
+                                              ConstF32(2.f))};
+            return OpFAdd(vec_ids.Get(3), v, val2);
         };
 
-        const Id input_pointer_id{TypePointer(spv::StorageClass::Input, vec_ids.Get(4))};
-        const Id normquat_0{
-            OpLoad(vec_ids.Get(4), OpAccessChain(input_pointer_id, normquat_id, ConstS32(0)))};
-        const Id normquat_1{
-            OpLoad(vec_ids.Get(4), OpAccessChain(input_pointer_id, normquat_id, ConstS32(1)))};
-        const Id normquat_1_correct{OpSelect(vec_ids.Get(4),
-                                             are_quaternions_opposite(normquat_0, normquat_1),
-                                             OpFNegate(vec_ids.Get(4), normquat_1), normquat_1)};
-        const Id normquat_2{
-            OpLoad(vec_ids.Get(4), OpAccessChain(input_pointer_id, normquat_id, ConstS32(2)))};
-        const Id normquat_2_correct{OpSelect(vec_ids.Get(4),
-                                             are_quaternions_opposite(normquat_0, normquat_2),
-                                             OpFNegate(vec_ids.Get(4), normquat_2), normquat_2)};
-        const Id bary_coord{OpLoad(vec_ids.Get(3), gl_bary_coord_id)};
-        const Id bary_coord_x{OpCompositeExtract(f32_id, bary_coord, 0)};
-        const Id bary_coord_y{OpCompositeExtract(f32_id, bary_coord, 1)};
-        const Id bary_coord_z{OpCompositeExtract(f32_id, bary_coord, 2)};
-        const Id normquat_0_final{OpVectorTimesScalar(vec_ids.Get(4), normquat_0, bary_coord_x)};
-        const Id normquat_1_final{
-            OpVectorTimesScalar(vec_ids.Get(4), normquat_1_correct, bary_coord_y)};
-        const Id normquat_2_final{
-            OpVectorTimesScalar(vec_ids.Get(4), normquat_2_correct, bary_coord_z)};
-        normquat = OpFAdd(vec_ids.Get(4), normquat_0_final,
-                          OpFAdd(vec_ids.Get(4), normquat_1_final, normquat_2_final));
-    } else {
-        normquat = OpLoad(vec_ids.Get(4), normquat_id);
-    }
+        // Perform quaternion correction in the fragment shader if fragment_shader_barycentric is
+        // supported.
+        Id normquat{};
+        if (use_fragment_shader_barycentric) {
+            const auto are_quaternions_opposite = [&](Id qa, Id qb) {
+                const Id dot_q{OpDot(f32_id, qa, qb)};
+                const Id dot_le_zero{OpFOrdLessThan(bool_id, dot_q, ConstF32(0.f))};
+                return OpCompositeConstruct(bvec_ids.Get(4), dot_le_zero, dot_le_zero, dot_le_zero,
+                                            dot_le_zero);
+            };
 
-    // Rotate the surface-local normal by the interpolated normal quaternion to convert it to
-    // eyespace.
-    const Id normalized_normquat{OpNormalize(vec_ids.Get(4), normquat)};
-    const Id normal{quaternion_rotate(normalized_normquat, surface_normal)};
-    const Id tangent{quaternion_rotate(normalized_normquat, surface_tangent)};
+            const Id input_pointer_id{TypePointer(spv::StorageClass::Input, vec_ids.Get(4))};
+            const Id normquat_0{OpLoad(vec_ids.Get(4),
+                                       OpAccessChain(input_pointer_id, normquat_id, ConstS32(0)))};
+            const Id normquat_1{OpLoad(vec_ids.Get(4),
+                                       OpAccessChain(input_pointer_id, normquat_id, ConstS32(1)))};
+            const Id normquat_1_correct{OpSelect(vec_ids.Get(4),
+                                                 are_quaternions_opposite(normquat_0, normquat_1),
+                                                 OpFNegate(vec_ids.Get(4), normquat_1),
+                                                 normquat_1)};
+            const Id normquat_2{OpLoad(vec_ids.Get(4),
+                                       OpAccessChain(input_pointer_id, normquat_id, ConstS32(2)))};
+            const Id normquat_2_correct{OpSelect(vec_ids.Get(4),
+                                                 are_quaternions_opposite(normquat_0, normquat_2),
+                                                 OpFNegate(vec_ids.Get(4), normquat_2),
+                                                 normquat_2)};
+            const Id bary_coord{OpLoad(vec_ids.Get(3), gl_bary_coord_id)};
+            const Id bary_coord_x{OpCompositeExtract(f32_id, bary_coord, 0)};
+            const Id bary_coord_y{OpCompositeExtract(f32_id, bary_coord, 1)};
+            const Id bary_coord_z{OpCompositeExtract(f32_id, bary_coord, 2)};
+            const Id normquat_0_final{
+                OpVectorTimesScalar(vec_ids.Get(4), normquat_0, bary_coord_x)};
+            const Id normquat_1_final{
+                OpVectorTimesScalar(vec_ids.Get(4), normquat_1_correct, bary_coord_y)};
+            const Id normquat_2_final{
+                OpVectorTimesScalar(vec_ids.Get(4), normquat_2_correct, bary_coord_z)};
+            normquat = OpFAdd(vec_ids.Get(4), normquat_0_final,
+                              OpFAdd(vec_ids.Get(4), normquat_1_final, normquat_2_final));
+        } else {
+            normquat = OpLoad(vec_ids.Get(4), normquat_id);
+        }
+
+        // Rotate the surface-local normal by the interpolated normal quaternion to convert it to
+        // eyespace.
+        const Id normalized_normquat{OpNormalize(vec_ids.Get(4), normquat)};
+        normal = quaternion_rotate(normalized_normquat, surface_normal);
+        tangent = quaternion_rotate(normalized_normquat, surface_tangent);
+    }
 
     Id shadow{ConstF32(1.f, 1.f, 1.f, 1.f)};
     if (lighting.enable_shadow) {
@@ -1518,10 +1557,13 @@ void FragmentModule::DefineEntryPoint() {
     const Id main_type{TypeFunction(TypeVoid())};
     const Id main_func{OpFunction(TypeVoid(), spv::FunctionControlMask::MaskNone, main_type)};
 
-    boost::container::small_vector<Id, 11> interface_ids{
+    boost::container::small_vector<Id, 12> interface_ids{
         primary_color_id, texcoord_id[0], texcoord_id[1], texcoord_id[2],   texcoord0_w_id,
         normquat_id,      view_id,        color_id,       gl_frag_coord_id, gl_frag_depth_id,
     };
+    if (use_tangent_basis) {
+        interface_ids.push_back(tangent_id);
+    }
     if (use_fragment_shader_barycentric) {
         interface_ids.push_back(gl_bary_coord_id);
     }
@@ -1581,6 +1623,9 @@ void FragmentModule::DefineInterface() {
     if (use_fragment_shader_barycentric) {
         normquat_id = DefineInput(TypeArray(vec_ids.Get(4), ConstU32(3U)), 6);
         Decorate(normquat_id, spv::Decoration::PerVertexKHR);
+    } else if (use_tangent_basis) {
+        normquat_id = DefineInput(vec_ids.Get(3), 6);
+        tangent_id = DefineInput(vec_ids.Get(3), ATTRIBUTE_TANGENT);
     } else {
         normquat_id = DefineInput(vec_ids.Get(4), 6);
     }

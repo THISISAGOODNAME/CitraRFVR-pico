@@ -224,6 +224,7 @@ private:
     const Profile& profile;
 
     bool use_fragment_shader_barycentric{};
+    bool use_tangent_basis{};
 
     Id void_id{};
     Id bool_id{};
@@ -247,6 +248,7 @@ private:
     Id texcoord_id[NUM_NON_PROC_TEX_UNITS]{};
     Id texcoord0_w_id{};
     Id normquat_id{};
+    Id tangent_id{};
     Id view_id{};
     Id color_id{};
 
