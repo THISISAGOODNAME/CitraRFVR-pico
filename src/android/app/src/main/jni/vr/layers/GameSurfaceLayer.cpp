@@ -33,6 +33,14 @@ namespace {
 constexpr float kSuperImmersiveRadius            = 0.5f;
 constexpr float kInitialLowerPanelPitchInRadians = -MATH_FLOAT_PI / 4.0f; // -45 degrees in radians
 
+// Both panels sample the same Android surface. Space Pro presents its game crops
+// upright without the explicit vertical flip used on Horizon OS.
+#ifdef CITRAVR_PICO
+constexpr const void* kGameSurfaceImageLayout = nullptr;
+#else
+constexpr const void* kGameSurfaceImageLayout = &kVerticalFlipLayout;
+#endif
+
 //-----------------------------------------------------------------------------
 // Local sysprops
 
@@ -324,7 +332,7 @@ void GameSurfaceLayer::FrameTopPanel(const XrSpace& space, std::vector<XrComposi
                                  : GameSurfaceLayer::DEFAULT_CYLINDER_CENTRAL_ANGLE_DEGREES *
                                        immersiveModeFactor) *
                 MATH_FLOAT_PI / 180.0f;
-            layer.next        = &kVerticalFlipLayout;
+            layer.next        = kGameSurfaceImageLayout;
             layer.aspectRatio = static_cast<double>(
                 static_cast<float>(Core::kScreenTopWidth) / Core::kScreenTopHeight);
             layers[layerCount++].mCylinder = layer;
@@ -335,7 +343,7 @@ void GameSurfaceLayer::FrameTopPanel(const XrSpace& space, std::vector<XrComposi
             XrCompositionLayerQuad layer     = {};
 
             layer.type       = XR_TYPE_COMPOSITION_LAYER_QUAD;
-            layer.next       = &kVerticalFlipLayout;
+            layer.next       = kGameSurfaceImageLayout;
             layer.layerFlags = XR_COMPOSITION_LAYER_CORRECT_CHROMATIC_ABERRATION_BIT;
 
             layer.space = space;
@@ -379,10 +387,7 @@ void GameSurfaceLayer::FrameLowerPanel(const XrSpace&                   space,
     XrCompositionLayerQuad layer     = {};
 
     layer.type       = XR_TYPE_COMPOSITION_LAYER_QUAD;
-#ifndef CITRAVR_PICO
-    // PICO already presents the lower-screen crop upright; flipping it again inverts it.
-    layer.next       = &kVerticalFlipLayout;
-#endif
+    layer.next       = kGameSurfaceImageLayout;
     layer.layerFlags = XR_COMPOSITION_LAYER_CORRECT_CHROMATIC_ABERRATION_BIT;
 
     layer.space = space;
