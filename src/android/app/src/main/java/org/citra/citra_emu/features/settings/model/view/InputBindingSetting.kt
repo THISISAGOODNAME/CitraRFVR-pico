@@ -154,26 +154,32 @@ class InputBindingSetting(val abstractSetting: AbstractSetting, titleId: Int) :
      * Removes the old mapping for this key from the settings, e.g. on user clearing the setting.
      */
     fun removeOldMapping() {
-        // Try remove all possible keys we wrote for this setting
-        val oldKey = preferences.getString(reverseKey, "")
-        if (oldKey != "") {
-            (setting as AbstractStringSetting).string = ""
-            preferences.edit()
-                .remove(abstractSetting.key) // Used for ui text
-                .remove(oldKey + "_GuestOrientation") // Used for axis orientation
-                .remove(oldKey + "_GuestButton") // Used for axis button
-                .remove(oldKey + "_Inverted") // used for axis inversion
-                .remove(reverseKey)
-            val buttonCodes = try {
-                preferences.getStringSet(oldKey, mutableSetOf<String>())!!.toMutableSet()
-            } catch (e: ClassCastException) {
-                // if this is an int pref, either old button or an axis, so just remove it
-                preferences.edit().remove(oldKey).apply()
-                return
-            }
-            buttonCodes.remove(buttonCode.toString())
-            preferences.edit().putStringSet(oldKey, buttonCodes).apply()
+        val prefs = preferences
+        val oldKey = prefs.getString(reverseKey, null) ?: return
+        (setting as AbstractStringSetting).string = ""
+        val editor = prefs.edit().remove(abstractSetting.key).remove(reverseKey)
+        // A key code and an axis can share the same numeric ID. Only remove our binding.
+        val target = when {
+            isCirclePad() -> NativeLibrary.ButtonType.STICK_LEFT
+            isCStick() -> NativeLibrary.ButtonType.STICK_C
+            isDPad() -> NativeLibrary.ButtonType.DPAD
+            else -> buttonCode
         }
+        if (isAxisMappingSupported() && prefs.getInt("${oldKey}_GuestButton", -1) == target &&
+            (isTrigger() || prefs.getInt("${oldKey}_GuestOrientation", -1) == if (isHorizontalOrientation()) 0 else 1)
+        ) {
+            editor.remove("${oldKey}_GuestOrientation")
+                .remove("${oldKey}_GuestButton")
+                .remove("${oldKey}_Inverted")
+        }
+        if (isButtonMappingSupported()) {
+            val buttons = storedButtons(prefs, oldKey)
+            if (buttons.remove(buttonCode)) {
+                if (buttons.isEmpty()) editor.remove(oldKey)
+                else editor.putStringSet(oldKey, buttons.mapTo(mutableSetOf()) { it.toString() })
+            }
+        }
+        editor.apply()
     }
 
     /**
@@ -182,13 +188,10 @@ class InputBindingSetting(val abstractSetting: AbstractSetting, titleId: Int) :
     private fun writeButtonMapping(keyEvent: KeyEvent) {
         val editor = preferences.edit()
         val key = getInputButtonKey(keyEvent)
-        // Pull in all codes associated with this key
-        // Migrate from the old int preference if need be
-        val buttonCodes = InputBindingSetting.getButtonSet(keyEvent)
-        buttonCodes.add(buttonCode)
-        // Cleanup old mapping for this setting
         removeOldMapping()
-
+        // Do not make the runtime fallback a second binding on the first manual remap.
+        val buttonCodes = storedButtons(preferences, key)
+        buttonCodes.add(buttonCode)
         editor.putStringSet(key, buttonCodes.mapTo(mutableSetOf()) { it.toString() })
 
         // Write next reverse mapping for future cleanup
@@ -260,6 +263,14 @@ class InputBindingSetting(val abstractSetting: AbstractSetting, titleId: Int) :
 
     override val type = TYPE_INPUT_BINDING
 
+    internal data class DefaultAxisMapping(
+        val settingKey: String,
+        val hostAxis: Int,
+        val guestButton: Int,
+        val orientation: Int,
+        val inverted: Boolean
+    )
+
     companion object {
         private const val INPUT_MAPPING_PREFIX = "InputMapping"
 
@@ -285,15 +296,6 @@ class InputBindingSetting(val abstractSetting: AbstractSetting, titleId: Int) :
             val settingKey: String,
             val hostKeyCode: Int,
             val guestButtonCode: Int
-        )
-
-        // Auto-map always sets inverted = false. Users needing inverted axes should remap manually.
-        private data class DefaultAxisMapping(
-            val settingKey: String,
-            val hostAxis: Int,
-            val guestButton: Int,
-            val orientation: Int,
-            val inverted: Boolean
         )
 
         private val xboxFaceButtonMappings = listOf(
@@ -688,37 +690,54 @@ class InputBindingSetting(val abstractSetting: AbstractSetting, titleId: Int) :
             NativeLibrary.ButtonType.DPAD_DOWN -> Settings.KEY_BUTTON_DOWN
             NativeLibrary.ButtonType.DPAD_LEFT -> Settings.KEY_BUTTON_LEFT
             NativeLibrary.ButtonType.DPAD_RIGHT -> Settings.KEY_BUTTON_RIGHT
+            Hotkey.CLOSE_GAME.button -> Settings.HOTKEY_CLOSE_GAME
             else -> ""
         }
 
-        /**
-         * Get the mutable set of int button values this key should map to given an event
-         */
-        fun getButtonSet(keyCode: KeyEvent): MutableSet<Int> {
-            val key = getInputButtonKey(keyCode)
-            val preferences = PreferenceManager.getDefaultSharedPreferences(
-                CitraApplication.appContext
-            )
-            var buttonCodes = try {
-                preferences.getStringSet(key, mutableSetOf<String>())
-            } catch (e: ClassCastException) {
-                val prefInt = preferences.getInt(key, -1)
-                val migratedSet = if (prefInt != -1) {
-                    mutableSetOf(prefInt.toString())
-                } else {
-                    mutableSetOf<String>()
-                }
-                migratedSet
-            }
-            if (buttonCodes == null) buttonCodes = mutableSetOf<String>()
-            val mappedButtons = buttonCodes.mapNotNull { it.toIntOrNull() }.toMutableSet()
-            if (mappedButtons.isNotEmpty()) {
-                return mappedButtons
+        private fun storedButtons(prefs: SharedPreferences, key: String): MutableSet<Int> =
+            try {
+                prefs.getStringSet(key, null).orEmpty().mapNotNullTo(mutableSetOf()) { it.toIntOrNull() }
+            } catch (_: ClassCastException) {
+                // Auto-map and older versions store a single integer.
+                mutableSetOf(prefs.getInt(key, -1)).apply { remove(-1) }
             }
 
-            return VRUtils.ButtonType.androidToNativeLibrary(translateEventToKeyId(keyCode))
-                ?.let { mutableSetOf(it) }
-                ?: mutableSetOf()
+        fun getButtonSet(keyCode: KeyEvent): MutableSet<Int> {
+            val prefs = PreferenceManager.getDefaultSharedPreferences(CitraApplication.appContext)
+            return resolveButtons(prefs, translateEventToKeyId(keyCode))
+        }
+
+        internal fun resolveButtons(prefs: SharedPreferences, keyId: Int): MutableSet<Int> {
+            val key = getInputButtonKey(keyId)
+            val buttons = storedButtons(prefs, key)
+            val fallback = VRUtils.ButtonType.androidToNativeLibrary(keyId)
+            // Old manual bindings sometimes included the implicit default. Keep intentional
+            // multi-bindings, but never emit a button explicitly assigned to another key.
+            val multiple = buttons.size > 1
+            buttons.removeAll { code ->
+                val owner = prefs.getString("${INPUT_MAPPING_PREFIX}_ReverseMapping_${getButtonKey(code)}", null)
+                if (owner != null) owner != key else multiple && code == fallback
+            }
+            if (buttons.isEmpty() && fallback != null &&
+                !prefs.contains("${INPUT_MAPPING_PREFIX}_ReverseMapping_${getButtonKey(fallback)}")
+            ) buttons.add(fallback)
+            return buttons
+        }
+
+        internal fun resolveAxis(prefs: SharedPreferences, axis: Int): DefaultAxisMapping? {
+            val button = prefs.getInt(getInputAxisButtonKey(axis), VRUtils.getDefaultAxisMapping(axis))
+            val orientation = prefs.getInt(getInputAxisOrientationKey(axis), VRUtils.getDefaultOrientationMapping(axis))
+            if (button == -1 || orientation !in 0..1) return null
+            val stick = (stickAxisMappings + dpadAxisMappings).firstOrNull {
+                it.guestButton == button && it.orientation == orientation
+            }
+            val setting = stick?.settingKey ?: getButtonKey(button)
+            val suffix = if (stick != null) "_$orientation" else ""
+            val owner = prefs.getString("${INPUT_MAPPING_PREFIX}_ReverseMapping_$setting$suffix", null)
+            if (owner != null && owner != getInputAxisKey(axis)) return null
+            return DefaultAxisMapping(
+                setting, axis, button, orientation, prefs.getBoolean(getInputAxisInvertedKey(axis), false)
+            )
         }
 
         private fun getInputButtonKey(keyId: Int): String =
