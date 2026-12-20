@@ -17,8 +17,10 @@ static constexpr float BOT_SCREEN_ASPECT_RATIO =
     static_cast<float>(Core::kScreenBottomHeight) / Core::kScreenBottomWidth;
 
 u32 FramebufferLayout::GetScalingRatio() const {
-    // SideBySide renders each eye at half the top-screen rectangle's width.
-    const u32 top_screen_width = top_screen.GetWidth() / 2;
+    // Full SBS already stores a per-eye rectangle; the OpenXR atlas stores both eyes.
+    const u32 top_screen_width = render_3d_mode == Settings::StereoRenderOption::SideBySideFull
+                                     ? top_screen.GetWidth()
+                                     : top_screen.GetWidth() / 2;
     if (is_rotated) {
         return static_cast<u32>(((top_screen_width - 1) / Core::kScreenTopWidth) + 1);
     } else {

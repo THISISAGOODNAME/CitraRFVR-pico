@@ -240,7 +240,9 @@ void EmuWindow::UpdateCurrentFramebufferLayout(u32 width, u32 height, bool is_po
         is_bottom = !is_bottom;
 
 #ifdef ANDROID
-    if (!is_secondary) {
+    // Only OpenXR uses the packed dual-screen atlas. Full SBS is a landscape
+    // surface even when the Android host reports a portrait configuration.
+    if (!is_secondary && !render_full_stereo) {
         layout = MakeCitraVRFramebufferLayout(width, height);
         UpdateMinimumWindowSize({Core::kScreenTopWidth, Core::kScreenTopHeight +
                                                         Core::kScreenBottomHeight});
@@ -253,6 +255,9 @@ void EmuWindow::UpdateCurrentFramebufferLayout(u32 width, u32 height, bool is_po
                  layout.bottom_screen.GetWidth(), layout.bottom_screen.GetHeight());
         NotifyFramebufferLayoutChanged(layout);
         return;
+    }
+    if (render_full_stereo) {
+        is_portrait_mode = false;
     }
 #endif
 
@@ -343,6 +348,13 @@ void EmuWindow::UpdateCurrentFramebufferLayout(u32 width, u32 height, bool is_po
         layout = Layout::GetCardboardSettings(layout);
     }
     layout.render_3d_mode = stereo_option;
+#ifdef ANDROID
+    if (render_full_stereo) {
+        LOG_INFO(Frontend, "Full SBS: {}x{}, per-eye top {}x{}, bottom enabled={}",
+                 layout.width, layout.height, layout.top_screen.GetWidth(),
+                 layout.top_screen.GetHeight(), layout.bottom_screen_enabled);
+    }
+#endif
     NotifyFramebufferLayoutChanged(layout);
 }
 

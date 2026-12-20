@@ -36,10 +36,15 @@ object MiiSelector {
 
     @JvmStatic
     fun execute(config: MiiSelectorConfig): MiiSelectorData {
-        if (NativeLibrary.sEmulationActivity.get() is VrActivity) {
+        // Spatial has no EmulationActivity to host a dialog. Index zero is the standard Mii.
+        val activity = NativeLibrary.sEmulationActivity.get() ?: run {
+            android.util.Log.i("MiiSelector", "No dialog host; using standard Mii")
+            return MiiSelectorData(0, 0)
+        }
+        if (activity is VrActivity) {
             vrExecuteImpl(config)
         } else {
-            NativeLibrary.sEmulationActivity.get()!!.runOnUiThread { executeImpl(config) }
+            activity.runOnUiThread { executeImpl(config) }
             synchronized(finishLock) {
                 try {
                     finishLock.wait()

@@ -7,6 +7,10 @@ pluginManagement {
         gradlePluginPortal()
         google()
         mavenCentral()
+        maven {
+            url = uri("https://artifact.bytedance.com/repository/Volcengine")
+            name = "VolcengineMaven"
+        }
     }
 }
 
@@ -16,6 +20,10 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        maven {
+            url = uri("https://artifact.bytedance.com/repository/Volcengine")
+            name = "VolcengineMaven"
+        }
     }
 }
 

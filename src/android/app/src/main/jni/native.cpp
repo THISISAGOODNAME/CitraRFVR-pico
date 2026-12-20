@@ -311,7 +311,11 @@ static Core::System::ResultStatus RunCitra(const std::string& filepath) {
 
     LoadDiskCacheProgress(VideoCore::LoadCallbackStage::Complete, 0, 0, "");
 
-    SCOPE_EXIT({ TryShutdown(); });
+    SCOPE_EXIT({
+        // A title can request shutdown without a frontend stopEmulation call.
+        stop_run = true;
+        TryShutdown();
+    });
 
     vr::SetCitraReady();
 

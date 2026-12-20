@@ -4,10 +4,12 @@
 
 #include <iomanip>
 #include <memory>
+#include <optional>
 #include <ranges>
 #include <sstream>
 #include <unordered_map>
 #include <INIReader.h>
+#include <jni.h>
 #include <boost/hana/string.hpp>
 #include "common/file_util.h"
 #include "common/logging/backend.h"
@@ -26,6 +28,15 @@
 #include "jni/input_manager.h"
 #include "vr/utils/LogUtils.h"
 #include "vr/vr_settings.h"
+
+// Only the Spatial frontend opts in. RunCitra reloads Config after the ROM is opened.
+static std::optional<Settings::LayoutOption> spatial_layout;
+
+extern "C" JNIEXPORT void JNICALL Java_org_citra_citra_1emu_spatial_SpatialPocAppKt_setSpatialLayout(
+    JNIEnv*, jclass, jboolean top_only) {
+    spatial_layout = top_only ? Settings::LayoutOption::SingleScreen : Settings::LayoutOption::Default;
+    Settings::values.layout_option = *spatial_layout;
+}
 
 Config::Config(u64 program_id_) : program_id{program_id_} {
     // TODO: Don't hardcode the path; let the frontend decide where to put the config files.
@@ -336,9 +347,6 @@ void Config::ReadValues() {
     ReadSetting("Renderer", Settings::values.disable_right_eye_render);
     ReadSetting("Renderer", Settings::values.swap_eyes_3d);
     ReadSetting("Renderer", Settings::values.render_3d_which_display);
-    // The OpenXR layer consumes a half-width side-by-side atlas for both displays.
-    Settings::values.render_3d = Settings::StereoRenderOption::SideBySide;
-    Settings::values.render_3d_which_display = Settings::StereoWhichDisplay::Both;
     // Layout
     // Somewhat inelegant solution to ensure layout value is between 0 and 5 on read
     // since older config files may have other values
@@ -506,6 +514,21 @@ void Config::ReadValues() {
     Settings::values.vr_immersive_eye_indicator = VRSettings::values.vr_immersive_eye_indicator;
 
     ApplyPerGameValues();
+
+    if (spatial_layout) {
+        // Spatial's VideoComponent samples one full-height image per eye, without XR crops.
+        Settings::values.graphics_api = Settings::GraphicsAPI::Vulkan;
+        Settings::values.render_3d = Settings::StereoRenderOption::SideBySideFull;
+        Settings::values.render_3d_which_display = Settings::StereoWhichDisplay::PrimaryOnly;
+        Settings::values.layout_option = *spatial_layout;
+        // The Spatial compositor consumes a complete stereo frame, not an XR swapchain.
+        Settings::values.use_vsync = true;
+        Settings::values.use_skip_duplicate_frames = false;
+    } else {
+        // OpenXR consumes a half-width side-by-side atlas for both displays.
+        Settings::values.render_3d = Settings::StereoRenderOption::SideBySide;
+        Settings::values.render_3d_which_display = Settings::StereoWhichDisplay::Both;
+    }
 
     if (Settings::values.vr_immersive_mode.GetValue() > 0) {
       ANDROID_ONLY_LOGI("VR immersive mode enabled");

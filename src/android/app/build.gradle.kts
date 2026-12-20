@@ -8,6 +8,7 @@ import de.undercouch.gradle.tasks.download.Download
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
     id("de.undercouch.download") version "5.5.0"
     id("kotlin-parcelize")
     kotlin("plugin.serialization") version "2.0.20"
@@ -52,6 +53,7 @@ android {
     buildFeatures {
         viewBinding = true
         buildConfig = true
+        compose = true
     }
 
     lint {
@@ -101,6 +103,7 @@ android {
         // Kotlin and native code still check the flavor to gate googlePlay-only behavior.
         buildConfigField("String", "FLAVOR", "\"vanilla\"")
         buildConfigField("boolean", "PICO_BUILD", "false")
+        buildConfigField("boolean", "PICO_SPATIAL_BUILD", "false")
     }
 
     val keystoreFile = System.getenv("ANDROID_KEYSTORE_FILE")
@@ -157,6 +160,17 @@ android {
             }
         }
 
+        register("picoSpatial") {
+            initWith(getByName("pico"))
+            applicationIdSuffix = ".pico.spatial"
+            versionNameSuffix = "-pico-spatial"
+            isMinifyEnabled = false
+            isShrinkResources = false
+            buildConfigField("boolean", "PICO_SPATIAL_BUILD", "true")
+            // Allow matching release artifacts for transitive libraries
+            matchingFallbacks += listOf("release")
+        }
+
         // Signed by debug key disallowing distribution on Play Store.
         // Attaches 'debug' suffix to version and package name, allowing installation alongside the release build.
         debug {
@@ -202,6 +216,13 @@ dependencies {
     implementation("io.coil-kt:coil:2.7.0")
     implementation("org.ini4j:ini4j:0.5.4")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.2")
+
+    // PICO Spatial SDK 6.3 (bundles its own spatial-patched Compose runtime/ui/foundation)
+    "picoSpatialImplementation"(platform("com.pico.spatial:bom:6.3.4"))
+    "picoSpatialImplementation"("com.pico.spatial.core:core")
+    "picoSpatialImplementation"("com.pico.spatial.ui:platform")
+    "picoSpatialImplementation"("com.pico.spatial.ui:foundation")
+    "picoSpatialImplementation"("com.pico.spatial.ui:design")
 
     testImplementation("junit:junit:4.13.2")
 
