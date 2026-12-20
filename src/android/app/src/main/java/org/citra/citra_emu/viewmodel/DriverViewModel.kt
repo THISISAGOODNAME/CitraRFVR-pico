@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.citra.citra_emu.BuildConfig
 import org.citra.citra_emu.CitraApplication
 import org.citra.citra_emu.R
 import org.citra.citra_emu.utils.FileUtil.asDocumentFile
@@ -111,6 +112,8 @@ class DriverViewModel : ViewModel() {
             }
         }
 
+        // The PoC can have a preinstalled driver without its zip in the frontend's archive list.
+        if (BuildConfig.PICO_SPATIAL_BUILD && selectedDriver !in driverList.value.indices) return
         if (GpuDriverHelper.customDriverData == driverList.value[selectedDriver].second) {
             return
         }

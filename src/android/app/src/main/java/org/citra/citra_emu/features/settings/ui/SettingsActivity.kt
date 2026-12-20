@@ -7,7 +7,6 @@ package org.citra.citra_emu.features.settings.ui
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
-import android.net.Uri
 import android.os.Bundle
 import android.text.Html
 import android.view.View
@@ -227,10 +226,8 @@ class SettingsActivity :
             throw IOException("Failed to delete $settingsFile")
         }
 
-        // Set the root of the document tree before we create a new config file or the native code
-        // will fail when creating the file.
+        // Rebind the user directory before native code recreates the config.
         if (DirectoryInitialization.setCitraUserDirectory()) {
-            CitraApplication.documentsTree.setRoot(Uri.parse(DirectoryInitialization.userPath))
             NativeLibrary.createConfigFile()
         } else {
             throw IllegalStateException("Azahar directory unavailable when accessing config file!")

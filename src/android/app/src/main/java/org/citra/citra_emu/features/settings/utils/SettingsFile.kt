@@ -8,10 +8,12 @@ import android.content.Context
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
 import java.io.BufferedReader
+import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.InputStreamReader
 import java.util.TreeMap
+import org.citra.citra_emu.BuildConfig
 import org.citra.citra_emu.CitraApplication
 import org.citra.citra_emu.R
 import org.citra.citra_emu.features.settings.model.AbstractSetting
@@ -25,6 +27,7 @@ import org.citra.citra_emu.features.settings.model.Settings.SettingsSectionMap
 import org.citra.citra_emu.features.settings.model.StringSetting
 import org.citra.citra_emu.features.settings.ui.SettingsActivityView
 import org.citra.citra_emu.utils.BiMap
+import org.citra.citra_emu.utils.DirectoryInitialization.internalUserPath
 import org.citra.citra_emu.utils.DirectoryInitialization.userDirectory
 import org.citra.citra_emu.utils.Log
 import org.ini4j.Wini
@@ -180,6 +183,12 @@ object SettingsFile {
        return getSettingsFile(fileName, "ini.vr")
     }
     fun getSettingsFile(fileName: String, ext: String): DocumentFile {
+        if (BuildConfig.PICO_SPATIAL_BUILD) {
+            // RawDocumentFile.createFile may append a MIME extension to the native INI name.
+            val file = File(internalUserPath, "config/$fileName.$ext")
+            if (!file.exists()) file.createNewFile()
+            return DocumentFile.fromFile(file)
+        }
         val root = DocumentFile.fromTreeUri(CitraApplication.appContext, Uri.parse(userDirectory))
         val configDirectory = root?.findFile("config")
 
@@ -196,6 +205,9 @@ object SettingsFile {
     }
 
     private fun getCustomGameSettingsFile(gameId: String): DocumentFile {
+        if (BuildConfig.PICO_SPATIAL_BUILD) {
+            return DocumentFile.fromFile(File(internalUserPath, "GameSettings/$gameId.ini.vr"))
+        }
         val root = DocumentFile.fromTreeUri(CitraApplication.appContext, Uri.parse(userDirectory))
         val configDirectory = root!!.findFile("GameSettings")
         return configDirectory!!.findFile("$gameId.ini.vr")!!

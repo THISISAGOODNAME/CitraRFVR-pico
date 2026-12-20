@@ -1,0 +1,4 @@
+<resources>
+    <string name="spatial_driver_warning">Space Pro 的系统 Vulkan 驱动可能导致游戏启动时闪退。建议先在 GPU 驱动管理器中安装兼容驱动，例如 Turnip Gen8 V41。</string>
+    <string name="spatial_panel_error">未能打开上下屏面板，请重新启动游戏。</string>
+</resources>

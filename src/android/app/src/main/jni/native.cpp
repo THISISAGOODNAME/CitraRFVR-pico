@@ -437,8 +437,9 @@ void Java_org_citra_citra_1emu_NativeLibrary_secondarySurfaceChanged(JNIEnv* env
         int32_t height = ANativeWindow_getHeight(s_secondary_surface);
         LOG_INFO(Frontend, "Secondary Surface changed to {}x{}", width, height);
     } else {
-        LOG_WARNING(Frontend,
-                    "Second Window does not exist in native.cpp but surface changed. Ignoring.");
+        // RunCitra creates the secondary Vulkan window from this surface at startup.
+        LOG_INFO(Frontend, "Secondary surface ready: {}x{}", ANativeWindow_getWidth(s_secondary_surface),
+                 ANativeWindow_getHeight(s_secondary_surface));
     }
 
     if (notify && system.IsPoweredOn()) {

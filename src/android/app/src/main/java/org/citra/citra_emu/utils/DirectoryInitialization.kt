@@ -5,13 +5,13 @@
 package org.citra.citra_emu.utils
 
 import android.content.Context
-import android.net.Uri
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.atomic.AtomicBoolean
+import org.citra.citra_emu.BuildConfig
 import org.citra.citra_emu.CitraApplication
 import org.citra.citra_emu.NativeLibrary
 import org.citra.citra_emu.utils.PermissionsHandler.hasWriteAccess
@@ -41,7 +41,6 @@ object DirectoryInitialization {
         if (directoryState != DirectoryInitializationState.CITRA_DIRECTORIES_INITIALIZED) {
             directoryState = if (hasWriteAccess(context)) {
                 if (setCitraUserDirectory()) {
-                    CitraApplication.documentsTree.setRoot(Uri.parse(userPath))
                     NativeLibrary.createLogFile()
                     NativeLibrary.logUserDirectory(userPath.toString())
                     NativeLibrary.createConfigFile()
@@ -91,6 +90,12 @@ object DirectoryInitialization {
         val dataPath = PermissionsHandler.citraDirectory
         if (dataPath.toString().isNotEmpty()) {
             userPath = dataPath.toString()
+            if (BuildConfig.PICO_SPATIAL_BUILD) {
+                File(internalUserPath, "config").mkdirs()
+                File(internalUserPath, "log").mkdirs()
+            } else {
+                CitraApplication.documentsTree.setRoot(dataPath)
+            }
             android.util.Log.d("[Azahar Frontend]", "[DirectoryInitialization] User Dir: $userPath")
             return true
         }

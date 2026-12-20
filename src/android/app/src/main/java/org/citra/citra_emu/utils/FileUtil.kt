@@ -23,6 +23,7 @@ import java.nio.charset.StandardCharsets
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import okio.ByteString.Companion.readByteString
+import org.citra.citra_emu.BuildConfig
 import org.citra.citra_emu.CitraApplication
 import org.citra.citra_emu.model.CheapDocument
 
@@ -527,6 +528,13 @@ object FileUtil {
     }
 
     fun copyToExternalStorage(sourceFile: Uri, destinationDir: DocumentFile): DocumentFile? {
+        if (BuildConfig.PICO_SPATIAL_BUILD && destinationDir.uri.scheme == "file") {
+            // Duplicate driver imports are deleted after validation, so never overwrite an existing zip.
+            val directory = File(destinationDir.uri.path ?: return null)
+            val archive = File.createTempFile("driver-", ".zip", directory)
+            sourceFile.inputStream().use { input -> archive.outputStream().use { input.copyTo(it) } }
+            return DocumentFile.fromFile(archive)
+        }
         val filename = getFilename(sourceFile)
         val destinationFile = destinationDir.createFile("application/zip", filename)!!
         destinationFile.outputStream().use { os ->
@@ -605,7 +613,11 @@ object FileUtil {
         CitraApplication.appContext.contentResolver.openOutputStream(this)!!
 
     fun Uri.asDocumentFile(): DocumentFile? =
-        DocumentFile.fromSingleUri(CitraApplication.appContext, this)
+        if (BuildConfig.PICO_SPATIAL_BUILD && scheme == "file") {
+            path?.let { DocumentFile.fromFile(File(it)) }
+        } else {
+            DocumentFile.fromSingleUri(CitraApplication.appContext, this)
+        }
 
     interface CopyDirListener {
         fun onSearchProgress(directoryName: String)

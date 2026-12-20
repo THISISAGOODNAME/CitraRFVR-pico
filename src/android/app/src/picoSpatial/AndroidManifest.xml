@@ -9,41 +9,45 @@
 
     <application
         android:name="org.citra.citra_emu.spatial.SpatialCitraApplication"
-        android:label="Citra3D Spatial PoC"
+        android:label="CitraVR Spatial"
         tools:replace="android:name,android:label">
 
-        <!-- Remove LAUNCHER from classic 2D MainActivity and OpenXR VrActivity in PoC build -->
+        <!-- Keep the original MainActivity launcher, library and settings. -->
         <activity android:name="org.citra.citra_emu.ui.main.MainActivity">
-            <intent-filter tools:node="removeAll" />
+            <meta-data android:name="pico.spatial.windowcontainer.id" android:value="citra_library" />
+            <meta-data android:name="pico.spatial.windowcontainer.style" android:value="1" />
+            <meta-data android:name="pico.spatial.windowcontainer.defaultsize" android:value="1280x720" />
         </activity>
+        <activity android:name="org.citra.citra_emu.vr.VrActivity" tools:node="remove" />
 
-        <activity android:name="org.citra.citra_emu.vr.VrActivity">
-            <intent-filter tools:node="removeAll" />
-        </activity>
-
-        <!-- PICO Spatial App Default WindowContainer Launch Activity -->
+        <!-- Both game windows are opened on demand, outside the library's task. -->
         <activity
-            android:name="org.citra.citra_emu.spatial.SpatialPocLaunchActivity"
+            android:name="org.citra.citra_emu.spatial.SpatialGameActivity"
             android:configChanges="density|orientation|screenSize|keyboard|keyboardHidden|navigation|uiMode"
-            android:exported="true"
+            android:exported="false"
             android:theme="@style/Theme.Citra.Main">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-
             <meta-data
                 android:name="pico.spatial.windowcontainer.id"
-                android:value="citra_spatial_poc" />
+                android:value="citra_top" />
             <meta-data
                 android:name="pico.spatial.windowcontainer.style"
                 android:value="1" />
             <meta-data
                 android:name="pico.spatial.windowcontainer.defaultsize"
-                android:value="1280x820" />
+                android:value="1200x720" />
+            <meta-data
+                android:name="pico.spatial.windowcontainer.resizerestriction"
+                android:value="1" />
             <meta-data
                 android:name="pico.spatial.windowcontainer.materialbackground"
                 android:value="1" />
+        </activity>
+        <activity
+            android:name="org.citra.citra_emu.spatial.SpatialTouchActivity"
+            android:configChanges="density|orientation|screenSize|keyboard|keyboardHidden|navigation|uiMode"
+            android:exported="false"
+            android:theme="@style/Theme.Citra.Main">
+            <meta-data android:name="pico.spatial.windowcontainer.id" android:value="citra_touch" />
         </activity>
     </application>
 </manifest>

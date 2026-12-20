@@ -15,6 +15,7 @@ import java.lang.IllegalStateException
 import java.util.zip.ZipEntry
 import java.util.zip.ZipException
 import java.util.zip.ZipInputStream
+import org.citra.citra_emu.BuildConfig
 import org.citra.citra_emu.CitraApplication
 import org.citra.citra_emu.NativeLibrary
 import org.citra.citra_emu.utils.FileUtil.asDocumentFile
@@ -28,6 +29,11 @@ object GpuDriverHelper {
 
     val driverStoragePath: DocumentFile
         get() {
+            if (BuildConfig.PICO_SPATIAL_BUILD) {
+                val directory = File(DirectoryInitialization.internalUserPath, "gpu_drivers")
+                directory.mkdirs()
+                return DocumentFile.fromFile(directory)
+            }
             // Bypass directory initialization checks
             val root = DocumentFile.fromTreeUri(
                 CitraApplication.appContext,
@@ -55,6 +61,9 @@ object GpuDriverHelper {
 
         // Initialize directories.
         initializeDirectories()
+
+        // Spatial owns native driver loading when the game starts.
+        if (BuildConfig.PICO_SPATIAL_BUILD) return
 
         // Initialize hook libraries directory.
         hookLibPath = CitraApplication.appContext.applicationInfo.nativeLibraryDir + "/"

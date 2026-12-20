@@ -13,6 +13,7 @@ import android.provider.DocumentsContract
 import androidx.activity.result.ActivityResultLauncher
 import androidx.documentfile.provider.DocumentFile
 import androidx.preference.PreferenceManager
+import org.citra.citra_emu.BuildConfig
 import org.citra.citra_emu.CitraApplication
 
 object PermissionsHandler {
@@ -21,6 +22,9 @@ object PermissionsHandler {
         PreferenceManager.getDefaultSharedPreferences(CitraApplication.appContext)
 
     fun hasWriteAccess(context: Context): Boolean {
+        if (BuildConfig.PICO_SPATIAL_BUILD) {
+            return context.filesDir.canWrite()
+        }
         try {
             if (citraDirectory.toString().isEmpty()) {
                 return false

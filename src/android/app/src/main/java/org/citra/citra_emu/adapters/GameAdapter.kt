@@ -45,6 +45,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import org.citra.citra_emu.BuildConfig
 import org.citra.citra_emu.CitraApplication
 import org.citra.citra_emu.HomeNavigationDirections
 import org.citra.citra_emu.NativeLibrary
@@ -57,10 +58,15 @@ import org.citra.citra_emu.fragments.IndeterminateProgressDialogFragment
 import org.citra.citra_emu.model.Game
 import org.citra.citra_emu.utils.BuildUtil
 import org.citra.citra_emu.utils.FileUtil
+import org.citra.citra_emu.utils.GameHelper
 import org.citra.citra_emu.utils.GameIconUtils
 import org.citra.citra_emu.utils.Log
 import org.citra.citra_emu.viewmodel.GamesViewModel
 import org.citra.citra_emu.vr.VrActivity
+
+interface SpatialGameLauncher {
+    fun openGame(library: AppCompatActivity, game: Game)
+}
 
 class GameAdapter(
     private val activity: AppCompatActivity,
@@ -117,7 +123,7 @@ class GameAdapter(
         lastClickTime = SystemClock.elapsedRealtime()
 
         val holder = view.tag as GameViewHolder
-        gameExists(holder)
+        if (!gameExists(holder) && BuildConfig.PICO_SPATIAL_BUILD) return
 
         val preferences =
             PreferenceManager.getDefaultSharedPreferences(CitraApplication.appContext)
@@ -128,8 +134,11 @@ class GameAdapter(
             )
             .apply()
 
-       // val action = HomeNavigationDirections.actionGlobalEmulationActivity(holder.game)
-       // view.findNavController().navigate(action)
+        val spatial = activity.application as? SpatialGameLauncher
+        if (spatial != null) {
+            spatial.openGame(activity, holder.game)
+            return
+        }
         VrActivity.launch(
             view.context,
             holder.game.path,
@@ -146,7 +155,7 @@ class GameAdapter(
     override fun onLongClick(view: View): Boolean {
         val context = view.context
         val holder = view.tag as GameViewHolder
-        gameExists(holder)
+        if (!gameExists(holder) && BuildConfig.PICO_SPATIAL_BUILD) return true
 
         if (!holder.game.valid) {
             MaterialAlertDialogBuilder(context)
@@ -167,8 +176,11 @@ class GameAdapter(
         }
         val path = holder.game.path
         val pathUri = path.toUri()
+        val localFile = GameHelper.spatialFile(path)
         var gameExists: Boolean
-        if (BuildUtil.isGooglePlayBuild || FileUtil.isNativePath(path)) {
+        if (localFile != null) {
+            gameExists = localFile.isFile
+        } else if (BuildUtil.isGooglePlayBuild || FileUtil.isNativePath(path)) {
             gameExists =
                 DocumentFile.fromSingleUri(
                     CitraApplication.appContext,
@@ -499,8 +511,19 @@ class GameAdapter(
         GameIconUtils.loadGameIcon(activity, game, bottomSheetView.findViewById(R.id.game_icon))
 
         bottomSheetView.findViewById<MaterialButton>(R.id.about_game_play).setOnClickListener {
-            val action = HomeNavigationDirections.actionGlobalEmulationActivity(holder.game)
-            view.findNavController().navigate(action)
+            if (BuildConfig.PICO_SPATIAL_BUILD) {
+                bottomSheetDialog.dismiss()
+                onClick(view)
+            } else {
+                val action = HomeNavigationDirections.actionGlobalEmulationActivity(holder.game)
+                view.findNavController().navigate(action)
+            }
+        }
+
+        if (BuildConfig.PICO_SPATIAL_BUILD) {
+            // The stock shortcut targets EmulationActivity, and private folders have no SAF URI.
+            bottomSheetView.findViewById<View>(R.id.game_shortcut).visibility = View.GONE
+            bottomSheetView.findViewById<View>(R.id.menu_button_open).visibility = View.GONE
         }
 
         bottomSheetView.findViewById<TextView>(R.id.about_game_playtime).text =

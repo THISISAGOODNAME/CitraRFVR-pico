@@ -7,8 +7,10 @@ package org.citra.citra_emu.utils
 import android.content.SharedPreferences
 import android.net.Uri
 import androidx.preference.PreferenceManager
+import java.io.File
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import org.citra.citra_emu.BuildConfig
 import org.citra.citra_emu.CitraApplication
 import org.citra.citra_emu.NativeLibrary
 import org.citra.citra_emu.R
@@ -24,14 +26,31 @@ object GameHelper {
     var cachedGameList = mutableListOf<Game>()
     private lateinit var preferences: SharedPreferences
 
+    // "!" tells Citra's raw filesystem that this is not relative to its user directory.
+    // Installed games use virtual /sdmc and /nand paths and must not pass through here.
+    fun spatialFile(path: String): File? {
+        if (!BuildConfig.PICO_SPATIAL_BUILD) return null
+        return when {
+            path.startsWith("!/") -> File(path.substring(1))
+            path.startsWith("/") -> File(path)
+            path.startsWith("file:") -> Uri.parse(path).path?.let { File(it) }
+            else -> null
+        }
+    }
+
     fun getGames(): List<Game> {
         val games = mutableListOf<Game>()
         val context = CitraApplication.appContext
         preferences = PreferenceManager.getDefaultSharedPreferences(context)
-        val gamesDir = preferences.getString(KEY_GAME_PATH, "")
-        val gamesUri = Uri.parse(gamesDir)
-
-        addGamesRecursive(games, FileUtil.listFiles(gamesUri), 3)
+        val gamesDir = preferences.getString(KEY_GAME_PATH, "").orEmpty()
+        val localRoot = spatialFile(gamesDir)
+        if (localRoot != null) {
+            localRoot.walkTopDown().maxDepth(3)
+                .filter { it.isFile && it.extension.lowercase() in Game.extensions }
+                .forEach { games.add(getGame(Uri.fromFile(it), false, true, Game.MediaType.GAME_CARD)) }
+        } else {
+            addGamesRecursive(games, FileUtil.listFiles(Uri.parse(gamesDir)), 3)
+        }
         NativeLibrary.getInstalledGamePaths().forEach {
             games.add(
                 getGame(Uri.parse(it.path), isInstalled = true, addedToLibrary = true, it.mediaType)
@@ -85,7 +104,8 @@ object GameHelper {
         addedToLibrary: Boolean,
         mediaType: Game.MediaType
     ): Game {
-        val filePath = uri.toString()
+        val localFile = if (isInstalled) null else spatialFile(uri.toString())
+        val filePath = if (localFile != null) "!${localFile.absolutePath}" else uri.toString()
         var nativePath: String? = null
         var gameInfo: GameInfo?
         if (BuildUtil.isGooglePlayBuild || FileUtil.isNativePath(filePath) ||
@@ -111,9 +131,11 @@ object GameHelper {
         val newGame = Game(
             valid,
             (
-                gameInfo?.getTitle() ?: FileUtil.getFilename(
-                    uri
-                )
+                if (localFile != null) {
+                    gameInfo?.getTitle().orEmpty().ifBlank { localFile.nameWithoutExtension }
+                } else {
+                    gameInfo?.getTitle() ?: FileUtil.getFilename(uri)
+                }
                 ).replace("[\\t\\n\\r]+".toRegex(), " "),
             filePath.replace("\n", " "),
             // TODO: This next line can be deduplicated but I don't want to right now -OS
@@ -140,7 +162,9 @@ object GameHelper {
             gameInfo?.getIcon(),
             gameInfo?.getFileType() ?: "",
             gameInfo?.getFileType()?.contains("(Z)") ?: false,
-            if (FileUtil.isNativePath(filePath)) {
+            if (localFile != null) {
+                localFile.name
+            } else if (FileUtil.isNativePath(filePath)) {
                 CitraApplication.documentsTree.getFilename(filePath)
             } else {
                 FileUtil.getFilename(Uri.parse(filePath))

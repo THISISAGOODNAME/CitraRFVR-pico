@@ -54,12 +54,12 @@ class GamesViewModel : ViewModel() {
                     return@forEach
                 }
 
-                val gameExists =
-                    DocumentFile.fromSingleUri(CitraApplication.appContext, Uri.parse(game.path))
-                        ?.exists()
-                if (gameExists == true) {
-                    deserializedGames.add(game)
-                } else if (game.isInstalled) {
+                val gameExists = game.isInstalled ||
+                    (GameHelper.spatialFile(game.path)?.isFile ?: DocumentFile.fromSingleUri(
+                        CitraApplication.appContext,
+                        Uri.parse(game.path)
+                    )?.exists()) == true
+                if (gameExists) {
                     deserializedGames.add(game)
                 }
             }

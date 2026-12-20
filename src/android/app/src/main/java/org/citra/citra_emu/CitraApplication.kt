@@ -9,9 +9,12 @@ import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
+import android.net.Uri
 import android.os.Build
+import org.citra.citra_emu.features.settings.model.Settings
 import org.citra.citra_emu.utils.DirectoryInitialization
 import org.citra.citra_emu.utils.DocumentsTree
+import org.citra.citra_emu.utils.GameHelper
 import org.citra.citra_emu.utils.GraphicsUtil
 import org.citra.citra_emu.utils.Log
 import org.citra.citra_emu.utils.MemoryUtil
@@ -51,6 +54,17 @@ open class CitraApplication : Application() {
         super.onCreate()
         application = this
         documentsTree = DocumentsTree()
+        if (BuildConfig.PICO_SPATIAL_BUILD) {
+            // Native logging and config resolve the user path from preferences on first use.
+            val preferences = PermissionsHandler.preferences
+            val editor = preferences.edit()
+                .putString(PermissionsHandler.CITRA_DIRECTORY, Uri.fromFile(filesDir).toString())
+                .putBoolean(Settings.PREF_FIRST_APP_LAUNCH, false)
+            if (preferences.getString(GameHelper.KEY_GAME_PATH, null).isNullOrBlank()) {
+                editor.putString(GameHelper.KEY_GAME_PATH, "/sdcard/3DS/ROM")
+            }
+            editor.apply()
+        }
         if (PermissionsHandler.hasWriteAccess(applicationContext)) {
             DirectoryInitialization.start()
         }

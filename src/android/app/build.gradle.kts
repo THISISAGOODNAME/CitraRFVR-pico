@@ -197,6 +197,17 @@ android {
     }
 }
 
+// Only picoSpatial has the PICO Compose runtime. The XML-based variants must
+// also compile independently, without pulling the spatial UI into their APKs.
+afterEvaluate {
+    tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+        if (!name.contains("PicoSpatial")) {
+            val plugins = project.files(pluginClasspath.from.toList())
+            pluginClasspath.setFrom(plugins.filter { !it.name.startsWith("kotlin-compose-compiler-plugin-") })
+        }
+    }
+}
+
 dependencies {
     implementation("androidx.activity:activity-ktx:1.9.2")
     implementation("androidx.appcompat:appcompat:1.7.0")

@@ -4,7 +4,6 @@
 
 #include <iomanip>
 #include <memory>
-#include <optional>
 #include <ranges>
 #include <sstream>
 #include <unordered_map>
@@ -30,12 +29,11 @@
 #include "vr/vr_settings.h"
 
 // Only the Spatial frontend opts in. RunCitra reloads Config after the ROM is opened.
-static std::optional<Settings::LayoutOption> spatial_layout;
+static bool spatial_game = false;
 
-extern "C" JNIEXPORT void JNICALL Java_org_citra_citra_1emu_spatial_SpatialPocAppKt_setSpatialLayout(
-    JNIEnv*, jclass, jboolean top_only) {
-    spatial_layout = top_only ? Settings::LayoutOption::SingleScreen : Settings::LayoutOption::Default;
-    Settings::values.layout_option = *spatial_layout;
+extern "C" JNIEXPORT void JNICALL Java_org_citra_citra_1emu_spatial_SpatialGame_setSpatialMode(
+    JNIEnv*, jobject, jboolean enabled) {
+    spatial_game = enabled;
 }
 
 Config::Config(u64 program_id_) : program_id{program_id_} {
@@ -515,12 +513,17 @@ void Config::ReadValues() {
 
     ApplyPerGameValues();
 
-    if (spatial_layout) {
-        // Spatial's VideoComponent samples one full-height image per eye, without XR crops.
+    if (spatial_game) {
+        // Two surfaces: the stereo upper screen and a mono touchscreen with its own coordinates.
         Settings::values.graphics_api = Settings::GraphicsAPI::Vulkan;
         Settings::values.render_3d = Settings::StereoRenderOption::SideBySideFull;
         Settings::values.render_3d_which_display = Settings::StereoWhichDisplay::PrimaryOnly;
-        Settings::values.layout_option = *spatial_layout;
+        Settings::values.layout_option = Settings::LayoutOption::SingleScreen;
+        Settings::values.secondary_display_layout = Settings::SecondaryDisplayLayout::BottomScreenOnly;
+        Settings::values.swap_screen = false;
+        Settings::values.upright_screen = false;
+        Settings::values.aspect_ratio = Settings::AspectRatio::Default;
+        Settings::values.vr_immersive_mode = 0;
         // The Spatial compositor consumes a complete stereo frame, not an XR swapchain.
         Settings::values.use_vsync = true;
         Settings::values.use_skip_duplicate_frames = false;

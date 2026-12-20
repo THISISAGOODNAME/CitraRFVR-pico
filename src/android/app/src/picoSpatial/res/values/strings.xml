@@ -1,0 +1,4 @@
+<resources>
+    <string name="spatial_driver_warning">The system Vulkan driver can crash when starting a game on Space Pro. Install a compatible driver such as Turnip Gen8 V41 in GPU Driver Manager before playing.</string>
+    <string name="spatial_panel_error">Could not open both game panels. Please launch the game again.</string>
+</resources>

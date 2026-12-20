@@ -26,6 +26,7 @@ import androidx.preference.PreferenceManager
 import androidx.recyclerview.widget.GridLayoutManager
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.transition.MaterialSharedAxis
+import org.citra.citra_emu.BuildConfig
 import org.citra.citra_emu.CitraApplication
 import org.citra.citra_emu.HomeNavigationDirections
 import org.citra.citra_emu.R
@@ -182,7 +183,11 @@ class HomeSettingsFragment : Fragment() {
                         ?.navigate(R.id.action_homeSettingsFragment_to_aboutFragment)
                 }
             )
-        )
+        ).filterNot {
+            // The spatial user directory is private; it cannot be moved or shared as a SAF tree.
+            BuildConfig.PICO_SPATIAL_BUILD &&
+                (it.titleId == R.string.select_citra_user_folder || it.titleId == R.string.share_log)
+        }
 
         binding.homeSettingsList.apply {
             layoutManager = GridLayoutManager(

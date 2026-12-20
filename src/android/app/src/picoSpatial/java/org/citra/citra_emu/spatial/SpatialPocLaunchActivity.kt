@@ -1,14 +1,60 @@
 package org.citra.citra_emu.spatial
 
+import android.os.Bundle
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
-import com.pico.spatial.ui.platform.stub.SpatialLaunchActivity
+import com.pico.spatial.ui.platform.stub.SpatialStubActivity
 import org.citra.citra_emu.NativeLibrary
 import org.citra.citra_emu.utils.ButtonSwapUtils
 import org.citra.citra_emu.vr.utils.VRUtils
 
-class SpatialPocLaunchActivity : SpatialLaunchActivity() {
+class SpatialGameActivity : GameWindowActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val path = intent.getStringExtra("SelectedGame")
+        if (path.isNullOrBlank() || SpatialGame.current != null) {
+            finish()
+            return
+        }
+        game = SpatialGame(this, path, intent.getLongExtra("SelectedTitleId", 0L))
+        SpatialGame.current = game
+    }
+}
+
+class SpatialTouchActivity : GameWindowActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        game = SpatialGame.current
+        val session = game
+        if (session == null || session.stopping) finish() else session.touchActivity = this
+    }
+}
+
+// Either spatial window can receive the Android input focus.
+abstract class GameWindowActivity : SpatialStubActivity() {
+    private val pad = SpatialGamepad()
+    internal var game: SpatialGame? = null
+
+    override fun onDestroy() {
+        game?.stop()
+        super.onDestroy()
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent) = pad.key(event) || super.dispatchKeyEvent(event)
+    override fun dispatchGenericMotionEvent(event: MotionEvent) =
+        pad.motion(event) || super.dispatchGenericMotionEvent(event)
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) {
+            pad.release()
+            game?.releaseTouch()
+        }
+    }
+}
+
+private class SpatialGamepad {
     private val pressed = mutableSetOf<Int>()
 
     private fun button(code: Int, down: Boolean) {
@@ -22,19 +68,19 @@ class SpatialPocLaunchActivity : SpatialLaunchActivity() {
         NativeLibrary.onGamePadEvent("Spatial gamepad", code, state)
     }
 
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    fun key(event: KeyEvent): Boolean {
         if (!event.isFromSource(InputDevice.SOURCE_GAMEPAD) &&
             !event.isFromSource(InputDevice.SOURCE_JOYSTICK) &&
             !(event.isFromSource(InputDevice.SOURCE_DPAD) &&
                 event.device?.supportsSource(InputDevice.SOURCE_GAMEPAD) == true)
-        ) return super.dispatchKeyEvent(event)
+        ) return false
 
         // Unhandled gamepad B/A can be re-dispatched as Back/DPAD_CENTER by Android.
         if (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER) {
             return true
         }
         val mapped = VRUtils.ButtonType.androidToNativeLibrary(event.keyCode)
-            ?: return super.dispatchKeyEvent(event)
+            ?: return false
         if (event.repeatCount == 0 &&
             (event.action == KeyEvent.ACTION_UP || event.action == KeyEvent.ACTION_DOWN)
         ) {
@@ -43,10 +89,10 @@ class SpatialPocLaunchActivity : SpatialLaunchActivity() {
         return true
     }
 
-    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
-        if (!event.isFromSource(InputDevice.SOURCE_JOYSTICK)) return super.dispatchGenericMotionEvent(event)
+    fun motion(event: MotionEvent): Boolean {
+        if (!event.isFromSource(InputDevice.SOURCE_JOYSTICK)) return false
         if (event.actionMasked == MotionEvent.ACTION_CANCEL) {
-            releaseGamepad()
+            release()
         } else if (event.actionMasked == MotionEvent.ACTION_MOVE && NativeLibrary.isRunning()) {
             fun axis(id: Int) = event.getAxisValue(id).let { if (kotlin.math.abs(it) < 0.12f) 0f else it }
             val keys = NativeLibrary.ButtonType
@@ -64,7 +110,7 @@ class SpatialPocLaunchActivity : SpatialLaunchActivity() {
         return true
     }
 
-    private fun releaseGamepad() {
+    fun release() {
         pressed.toList().forEach { button(it, false) }
         if (NativeLibrary.isRunning()) {
             NativeLibrary.onGamePadMoveEvent("Spatial gamepad", NativeLibrary.ButtonType.STICK_LEFT, 0f, 0f)
@@ -72,8 +118,4 @@ class SpatialPocLaunchActivity : SpatialLaunchActivity() {
         }
     }
 
-    override fun onWindowFocusChanged(hasFocus: Boolean) {
-        super.onWindowFocusChanged(hasFocus)
-        if (!hasFocus) releaseGamepad()
-    }
 }

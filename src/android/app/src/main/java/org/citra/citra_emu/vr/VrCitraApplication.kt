@@ -7,7 +7,7 @@ import org.citra.citra_emu.R
 import org.citra.citra_emu.utils.Log
 import org.citra.citra_emu.vr.utils.VRUtils
 
-class VrCitraApplication : CitraApplication() {
+open class VrCitraApplication : CitraApplication() {
     private fun updateLaunchVersionPrefs() {
         val preferences = PreferenceManager.getDefaultSharedPreferences(applicationContext)
         val releaseVersionPrev : String = preferences.getString(VRUtils.PREF_RELEASE_VERSION_NAME_LAUNCH_CURRENT, "")!!

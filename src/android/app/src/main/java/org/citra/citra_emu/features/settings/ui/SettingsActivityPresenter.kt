@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.text.TextUtils
 import androidx.documentfile.provider.DocumentFile
+import org.citra.citra_emu.BuildConfig
 import org.citra.citra_emu.CitraApplication
 import org.citra.citra_emu.NativeLibrary
 import org.citra.citra_emu.features.settings.model.BooleanSetting
@@ -66,6 +67,8 @@ class SettingsActivityPresenter(private val activityView: SettingsActivityView) 
     }
 
     private fun updateAndroidImageVisibility() {
+        // The media scanner cannot see the spatial app's private files.
+        if (BuildConfig.PICO_SPATIAL_BUILD) return
         val dataDirTreeUri: Uri
         val dataDirDocument: DocumentFile
         val nomediaFileDocument: DocumentFile?

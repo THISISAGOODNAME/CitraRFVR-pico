@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup.MarginLayoutParams
@@ -120,6 +121,10 @@ class MainActivity :
         VrMainActivityUtils.doVersionUpdates(applicationContext)
 
         binding = ActivityMainBinding.inflate(layoutInflater)
+        if (BuildConfig.PICO_SPATIAL_BUILD) {
+            // Keep the original rail clear of PICO's top-left window controls.
+            binding.navigationView.menuGravity = Gravity.CENTER_VERTICAL
+        }
         setContentView(binding.root)
 
         WindowCompat.setDecorFitsSystemWindows(window, false)

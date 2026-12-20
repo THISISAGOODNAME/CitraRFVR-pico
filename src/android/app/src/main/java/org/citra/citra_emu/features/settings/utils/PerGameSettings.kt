@@ -6,7 +6,9 @@ package org.citra.citra_emu.features.settings.utils
 
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
+import java.io.File
 import java.util.Locale
+import org.citra.citra_emu.BuildConfig
 import org.citra.citra_emu.CitraApplication
 import org.citra.citra_emu.features.settings.model.AbstractBooleanSetting
 import org.citra.citra_emu.features.settings.model.AbstractIntSetting
@@ -14,6 +16,7 @@ import org.citra.citra_emu.features.settings.model.AbstractSetting
 import org.citra.citra_emu.features.settings.model.BooleanSetting
 import org.citra.citra_emu.features.settings.model.IntSetting
 import org.citra.citra_emu.features.settings.model.Settings
+import org.citra.citra_emu.utils.DirectoryInitialization.internalUserPath
 import org.citra.citra_emu.utils.DirectoryInitialization.userDirectory
 import org.citra.citra_emu.utils.Log
 import org.ini4j.Wini
@@ -137,6 +140,10 @@ object PerGameSettings {
     }
 
     private fun findExistingFile(): DocumentFile? {
+        if (BuildConfig.PICO_SPATIAL_BUILD) {
+            val file = File(internalUserPath, "config/$FILE_NAME.ini.vr")
+            return if (file.isFile) DocumentFile.fromFile(file) else null
+        }
         val root = DocumentFile.fromTreeUri(
             CitraApplication.appContext,
             Uri.parse(userDirectory)
