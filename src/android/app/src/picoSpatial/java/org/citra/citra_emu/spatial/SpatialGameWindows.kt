@@ -125,8 +125,9 @@ private fun GameScreen(game: SpatialGame, top: Boolean, modifier: Modifier) {
         SpatialView(
             modifier = Modifier.fillMaxSize(),
             initial = { content, _ ->
-                val texture = if (top) SurfaceRenderTexture(1600, 480, 3)
-                    else SurfaceRenderTexture(TOUCH_WIDTH, TOUCH_HEIGHT, 3)
+                val texture = SurfaceRenderTexture(
+                    if (top) game.stereoWidth else game.touchWidth, game.screenHeight, 3
+                )
                 val dimension = if (top) VideoDimensionMode.SIDE_BY_SIDE else VideoDimensionMode.MONO
                 val material = VideoMaterial(BlendingMode.OPAQUE, dimension, MaterialCullingMode.BACK, Color4.BLACK)
                 if (!texture.valid || !material.valid) {
@@ -194,7 +195,7 @@ private fun Controls(game: SpatialGame, modifier: Modifier) {
         verticalArrangement = Arrangement.spacedBy(8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(fps, color = Color(0xffa8c8ef), fontSize = 16.sp)
+        Text("${game.resolutionFactor}× · $fps", color = Color(0xffa8c8ef), fontSize = 16.sp)
         val key = Modifier.weight(1f).fillMaxWidth()
         GameButton(stringResource(R.string.button_select), key, NativeLibrary.ButtonType.BUTTON_SELECT)
         GameButton(stringResource(R.string.button_start), key, NativeLibrary.ButtonType.BUTTON_START)

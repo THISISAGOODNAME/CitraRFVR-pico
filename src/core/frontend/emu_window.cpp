@@ -263,10 +263,19 @@ void EmuWindow::UpdateCurrentFramebufferLayout(u32 width, u32 height, bool is_po
 
     const Settings::PortraitLayoutOption portrait_layout_option =
         Settings::values.portrait_layout_option.GetValue();
-    const auto min_size = is_portrait_mode
-                              ? Layout::GetMinimumSizeFromPortraitLayout()
-                              : Layout::GetMinimumSizeFromLayout(
-                                    layout_option, Settings::values.upright_screen.GetValue());
+    auto min_size = is_portrait_mode
+                        ? Layout::GetMinimumSizeFromPortraitLayout()
+                        : Layout::GetMinimumSizeFromLayout(
+                              layout_option, Settings::values.upright_screen.GetValue());
+#ifdef ANDROID
+    // A 1x bottom-only surface is 320 pixels wide. Clamping it to the primary
+    // screen's 400-pixel minimum would add margins and offset touch input.
+    if (is_secondary && !Settings::values.upright_screen.GetValue() &&
+        Settings::values.secondary_display_layout.GetValue() ==
+            Settings::SecondaryDisplayLayout::BottomScreenOnly) {
+        min_size = {Core::kScreenBottomWidth, Core::kScreenBottomHeight};
+    }
+#endif
 
     width = std::max(width, min_size.first);
     height = std::max(height, min_size.second);

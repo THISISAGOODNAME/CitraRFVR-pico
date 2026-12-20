@@ -28,12 +28,21 @@
 #include "vr/utils/LogUtils.h"
 #include "vr/vr_settings.h"
 
-// Only the Spatial frontend opts in. RunCitra reloads Config after the ROM is opened.
-static bool spatial_game = false;
+// Zero outside a spatial session. Both surfaces must use the same scale as the renderer.
+static u32 spatial_resolution = 0;
 
-extern "C" JNIEXPORT void JNICALL Java_org_citra_citra_1emu_spatial_SpatialGame_setSpatialMode(
-    JNIEnv*, jobject, jboolean enabled) {
-    spatial_game = enabled;
+extern "C" JNIEXPORT jint JNICALL
+Java_org_citra_citra_1emu_spatial_SpatialGame_resolveResolutionFactor(JNIEnv*, jobject,
+                                                                    jlong title_id) {
+    // Resolve global and per-title preferences before PICO allocates either surface.
+    Config{static_cast<u64>(title_id)};
+    const auto factor = VRSettings::values.resolution_factor;
+    return factor >= 1 && factor <= 10 ? static_cast<jint>(factor) : 2;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_citra_citra_1emu_spatial_SpatialGame_setSpatialResolution(JNIEnv*, jobject, jint factor) {
+    spatial_resolution = static_cast<u32>(factor);
 }
 
 Config::Config(u64 program_id_) : program_id{program_id_} {
@@ -513,8 +522,9 @@ void Config::ReadValues() {
 
     ApplyPerGameValues();
 
-    if (spatial_game) {
+    if (spatial_resolution != 0) {
         // Two surfaces: the stereo upper screen and a mono touchscreen with its own coordinates.
+        Settings::values.resolution_factor.SetValue(spatial_resolution);
         Settings::values.graphics_api = Settings::GraphicsAPI::Vulkan;
         Settings::values.render_3d = Settings::StereoRenderOption::SideBySideFull;
         Settings::values.render_3d_which_display = Settings::StereoWhichDisplay::PrimaryOnly;

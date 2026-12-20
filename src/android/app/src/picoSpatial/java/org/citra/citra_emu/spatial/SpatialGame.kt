@@ -18,8 +18,6 @@ import org.citra.citra_emu.ui.main.MainActivity
 import org.citra.citra_emu.utils.GpuDriverHelper
 
 internal const val TAG = "CitraSpatial"
-internal const val TOUCH_WIDTH = 640
-internal const val TOUCH_HEIGHT = 480
 
 /** Keep both producers alive until the native renderer has drained both Vulkan swapchains. */
 internal class GamePanel(val entity: Entity, val texture: SurfaceRenderTexture) {
@@ -41,7 +39,15 @@ internal class SpatialGame(
         var current by mutableStateOf<SpatialGame?>(null)
     }
 
-    private external fun setSpatialMode(enabled: Boolean)
+    private external fun resolveResolutionFactor(titleId: Long): Int
+    private external fun setSpatialResolution(factor: Int)
+
+    // Snapshot the scale for this game: resizing a panel changes its mesh, not its pixels.
+    val resolutionFactor = resolveResolutionFactor(titleId)
+    val stereoWidth = 2 * 400 * resolutionFactor
+    val touchWidth = 320 * resolutionFactor
+    val screenHeight = 240 * resolutionFactor
+
     private val main = Handler(Looper.getMainLooper())
     var touchActivity: SpatialTouchActivity? = null
     private var upper: GamePanel? = null
@@ -85,12 +91,13 @@ internal class SpatialGame(
         val secondary = lower?.surface ?: return
         main.removeCallbacks(panelTimeout)
         // RunCitra only constructs the secondary window if both surfaces already exist.
-        setSpatialMode(true)
+        setSpatialResolution(resolutionFactor)
         NativeLibrary.surfaceChanged(primary, true)
         NativeLibrary.secondarySurfaceChanged(secondary)
         started = true
         if (titleId != 0L) NativeLibrary.playTimeManagerStart(titleId)
-        Log.i(TAG, "Both panels ready; starting title ${titleId.toString(16)}")
+        Log.i(TAG, "Starting title ${titleId.toString(16)} at ${resolutionFactor}x: " +
+            "SBS ${stereoWidth}x$screenHeight, touch ${touchWidth}x$screenHeight")
         Thread({
             try {
                 NativeLibrary.initializeGpuDriver(
@@ -103,7 +110,7 @@ internal class SpatialGame(
             } finally {
                 NativeLibrary.secondarySurfaceDestroyed()
                 NativeLibrary.surfaceDestroyed()
-                setSpatialMode(false)
+                setSpatialResolution(0)
                 main.post {
                     if (titleId != 0L && !paused) NativeLibrary.playTimeManagerStop()
                     finish()
@@ -134,8 +141,8 @@ internal class SpatialGame(
 
     fun touch(x: Float, y: Float, down: Boolean) {
         if (paused || stopping || !NativeLibrary.isRunning()) return
-        val px = (x * TOUCH_WIDTH).coerceIn(0f, TOUCH_WIDTH - 1f)
-        val py = (y * TOUCH_HEIGHT).coerceIn(0f, TOUCH_HEIGHT - 1f)
+        val px = (x * touchWidth).coerceIn(0f, touchWidth - 1f)
+        val py = (y * screenHeight).coerceIn(0f, screenHeight - 1f)
         if (down) {
             touching = NativeLibrary.onSecondaryTouchEvent(px, py, true)
         } else if (touching) {
